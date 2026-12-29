@@ -1,0 +1,409 @@
+/* LifeOS Security & DOM Safety Helpers */
+
+const ALLOWED_THEMES = new Set(['sand-moss', 'smoke-blue', 'warm-wood', 'quiet-stone']);
+const ALLOWED_TYPES = new Set(['note', 'todo', 'schedule', 'counter', 'links']);
+const ALLOWED_SPANS = new Set(['sm', 'md', 'lg']);
+const ALLOWED_PROTOCOLS = new Set(['https:', 'http:', 'mailto:']);
+
+export const DEFAULT_ICONS = {
+  note: '§',
+  todo: '○',
+  schedule: '◷',
+  counter: '№',
+  links: '⌁'
+};
+
+export function uid(prefix = 'id') {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().slice(0, 12)}`;
+  }
+  const bytes = new Uint8Array(8);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${prefix}_${hex}`;
+}
+
+/**
+ * Safe DOM element builder — never parses raw HTML strings.
+ */
+export function el(tag, props = null, children = null) {
+  const node = document.createElement(tag);
+  if (props) {
+    for (const [key, value] of Object.entries(props)) {
+      if (value === null || value === undefined || value === false) continue;
+      if (key === 'className') {
+        node.className = value;
+      } else if (key === 'text') {
+        node.textContent = String(value);
+      } else if (key === 'dataset' && typeof value === 'object') {
+        for (const [dk, dv] of Object.entries(value)) {
+          if (dv !== null && dv !== undefined) {
+            node.dataset[dk] = String(dv);
+          }
+        }
+      } else if (key === 'style' && typeof value === 'object') {
+        for (const [sk, sv] of Object.entries(value)) {
+          node.style[sk] = String(sv);
+        }
+      } else if (key.startsWith('on') && typeof value === 'function') {
+        node.addEventListener(key.slice(2).toLowerCase(), value);
+      } else if (value === true) {
+        node.setAttribute(key, '');
+      } else {
+        node.setAttribute(key, String(value));
+      }
+    }
+  }
+  appendChildren(node, children);
+  return node;
+}
+
+export function svgEl(tag, attrs = null, children = null) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== null && v !== undefined) {
+        node.setAttribute(k, String(v));
+      }
+    }
+  }
+  appendChildren(node, children);
+  return node;
+}
+
+function appendChildren(parent, children) {
+  if (children === null || children === undefined || children === false) return;
+  const list = Array.isArray(children) ? children : [children];
+  for (const child of list) {
+    if (child === null || child === undefined || child === false) continue;
+    if (child instanceof Node) {
+      parent.appendChild(child);
+    } else {
+      parent.appendChild(document.createTextNode(String(child)));
+    }
+  }
+}
+
+export function clearNode(node) {
+  while (node.firstChild) {
+    node.removeChild(node.firstChild);
+  }
+}
+
+export function clampStr(val, maxLen = 500, fallback = '') {
+  if (typeof val !== 'string') return fallback;
+  return val.slice(0, maxLen);
+}
+
+export function clampNum(val, fallback = 0, min = -1e9, max = 1e9) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+export function sanitizeTime(val) {
+  const s = clampStr(val, 5, '').trim();
+  const match = s.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (!match) return '00:00';
+  return `${match[1].padStart(2, '0')}:${match[2]}`;
+}
+
+export function sanitizeUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  let candidate = raw.trim();
+  if (!candidate) return null;
+  if (/^(javascript|data|vbscript|file):/i.test(candidate)) return null;
+  if (!/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(candidate)) {
+    candidate = `https://${candidate}`;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (!ALLOWED_PROTOCOLS.has(parsed.protocol)) return null;
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && !parsed.hostname.includes('.')) {
+      // Allow localhost explicitly only for local testing convenience.
+      if (parsed.hostname !== 'localhost') return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeHttpsUrl(raw) {
+  const safe = sanitizeUrl(raw);
+  if (!safe) return null;
+  try {
+    const parsed = new URL(safe);
+    if (parsed.protocol === 'https:' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function extractDomain(href) {
+  try {
+    const u = new URL(href);
+    if (u.protocol === 'mailto:') return u.pathname;
+    return u.hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeBlockData(type, rawData) {
+  const d = rawData && typeof rawData === 'object' ? rawData : {};
+  switch (type) {
+    case 'note':
+      return {
+        text: clampStr(d.text, 50000, '')
+      };
+    case 'todo': {
+      const rawItems = Array.isArray(d.items) ? d.items.slice(0, 300) : [];
+      const items = rawItems
+        .filter((it) => it && typeof it === 'object')
+        .map((it) => ({
+          id: clampStr(it.id, 64, '') || uid('td'),
+          text: clampStr(it.text, 400, '').trim(),
+          done: Boolean(it.done)
+        }))
+        .filter((it) => it.text.length > 0);
+      return { items };
+    }
+    case 'schedule': {
+      const rawItems = Array.isArray(d.items) ? d.items.slice(0, 200) : [];
+      const items = rawItems
+        .filter((it) => it && typeof it === 'object')
+        .map((it) => ({
+          id: clampStr(it.id, 64, '') || uid('sc'),
+          time: sanitizeTime(it.time),
+          title: clampStr(it.title, 300, '').trim(),
+          place: clampStr(it.place, 160, '').trim()
+        }))
+        .filter((it) => it.title.length > 0);
+      items.sort((a, b) => a.time.localeCompare(b.time));
+      return { items };
+    }
+    case 'counter':
+      return {
+        value: clampNum(d.value, 0, -1e8, 1e8),
+        step: clampNum(d.step, 1, 0.01, 1e6),
+        target: clampNum(d.target, 0, 0, 1e8),
+        unit: clampStr(d.unit, 32, '').trim()
+      };
+    case 'links': {
+      const rawItems = Array.isArray(d.items) ? d.items.slice(0, 150) : [];
+      const items = [];
+      for (const it of rawItems) {
+        if (!it || typeof it !== 'object') continue;
+        const safeHref = sanitizeUrl(it.url);
+        if (!safeHref) continue;
+        const label = clampStr(it.label, 140, '').trim() || extractDomain(safeHref);
+        items.push({
+          id: clampStr(it.id, 64, '') || uid('lk'),
+          label,
+          url: safeHref
+        });
+      }
+      return { items };
+    }
+    default:
+      return {};
+  }
+}
+
+export function createEmptyState() {
+  return {
+    version: 1,
+    workspaceTitle: 'Không gian hôm nay',
+    workspaceIcon: '◈',
+    theme: 'sand-moss',
+    autoNight: false,
+    nightTheme: 'warm-wood',
+    aiPrivacyStrict: true,
+    blocks: []
+  };
+}
+
+export function sanitizeWorkspaceState(raw) {
+  const base = createEmptyState();
+  if (!raw || typeof raw !== 'object') return base;
+
+  const theme = ALLOWED_THEMES.has(raw.theme) ? raw.theme : base.theme;
+  const nightTheme = ALLOWED_THEMES.has(raw.nightTheme) ? raw.nightTheme : base.nightTheme;
+  const workspaceTitle = clampStr(raw.workspaceTitle, 80, base.workspaceTitle).trim() || base.workspaceTitle;
+  const workspaceIcon = clampStr(raw.workspaceIcon, 32, base.workspaceIcon).trim() || base.workspaceIcon;
+
+  const rawBlocks = Array.isArray(raw.blocks) ? raw.blocks.slice(0, 120) : [];
+  const seenIds = new Set();
+  const blocks = [];
+
+  for (const b of rawBlocks) {
+    if (!b || typeof b !== 'object') continue;
+    const type = ALLOWED_TYPES.has(b.type) ? b.type : null;
+    if (!type) continue;
+    let id = clampStr(b.id, 64, '').trim();
+    if (!id || seenIds.has(id)) id = uid(type.slice(0, 2));
+    seenIds.add(id);
+
+    const span = ALLOWED_SPANS.has(b.span) ? b.span : (type === 'counter' ? 'sm' : 'md');
+    blocks.push({
+      id,
+      type,
+      title: clampStr(b.title, 100, '').trim(),
+      icon: clampStr(b.icon, 32, DEFAULT_ICONS[type]).trim() || DEFAULT_ICONS[type],
+      span,
+      data: sanitizeBlockData(type, b.data),
+      updatedAt: clampNum(b.updatedAt, Date.now(), 0, 9e15)
+    });
+  }
+
+  return {
+    version: 1,
+    workspaceTitle,
+    workspaceIcon,
+    theme,
+    autoNight: Boolean(raw.autoNight),
+    nightTheme,
+    aiPrivacyStrict: raw.aiPrivacyStrict === undefined ? true : Boolean(raw.aiPrivacyStrict),
+    blocks
+  };
+}
+
+/* Web Crypto API — AES-GCM 256-bit + PBKDF2 SHA-256 (210,000 iterations) */
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function deriveAesKey(passphrase, salt, iterations = 210000) {
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(passphrase),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt,
+      iterations,
+      hash: 'SHA-256'
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+export async function encryptBackupData(stateObj, passphrase) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Trình duyệt không hỗ trợ Web Crypto để mã hóa.');
+  }
+  if (!passphrase || passphrase.length < 4) {
+    throw new Error('Mật khẩu mã hóa cần tối thiểu 4 ký tự.');
+  }
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const iterations = 210000;
+  const key = await deriveAesKey(passphrase, salt, iterations);
+  const encoded = new TextEncoder().encode(JSON.stringify(stateObj));
+  const cipherBuffer = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
+
+  return {
+    format: 'lifeos-backup-encrypted',
+    version: 1,
+    cipher: 'AES-GCM-256',
+    kdf: 'PBKDF2-SHA256',
+    iterations,
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    payload: bytesToBase64(new Uint8Array(cipherBuffer)),
+    exportedAt: new Date().toISOString()
+  };
+}
+
+export async function decryptBackupData(envelope, passphrase) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Trình duyệt không hỗ trợ Web Crypto để giải mã.');
+  }
+  const iterations = Math.max(100000, Math.min(1000000, Number(envelope.iterations) || 210000));
+  const salt = base64ToBytes(String(envelope.salt || ''));
+  const iv = base64ToBytes(String(envelope.iv || ''));
+  const payload = base64ToBytes(String(envelope.payload || ''));
+  const key = await deriveAesKey(passphrase, salt, iterations);
+  try {
+    const plainBuffer = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, payload);
+    const jsonText = new TextDecoder().decode(plainBuffer);
+    return JSON.parse(jsonText);
+  } catch {
+    throw new Error('Mật khẩu không đúng hoặc tệp sao lưu đã bị hỏng.');
+  }
+}
+
+export async function wipeDeviceData() {
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('lifeos.')) keysToRemove.push(k);
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+
+  try {
+    const sKeys = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith('lifeos.')) sKeys.push(k);
+    }
+    sKeys.forEach((k) => sessionStorage.removeItem(k));
+  } catch {
+    // Ignore sessionStorage errors
+  }
+
+  if (typeof caches !== 'undefined' && caches.keys) {
+    try {
+      const cacheKeys = await caches.keys();
+      await Promise.all(
+        cacheKeys.filter((k) => k.startsWith('lifeos-')).map((k) => caches.delete(k))
+      );
+    } catch {
+      // Ignore cache API errors
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.serviceWorker?.getRegistrations) {
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    } catch {
+      // Ignore SW errors
+    }
+  }
+}

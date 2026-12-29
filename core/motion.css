@@ -1,0 +1,141 @@
+/* LifeOS Motion System — Restrained, Tactile, Human */
+
+.lo-btn,
+.lo-icon-btn,
+.lo-theme-trigger,
+.lo-workspace-icon,
+.lo-chip,
+.lo-card-icon-btn,
+.lo-card-ctrl,
+.lo-check,
+.lo-counter-btn,
+.lo-inline-add,
+.lo-ai-send,
+.lo-create-tile,
+.lo-icon-choice,
+.lo-theme-option,
+.lo-palette-item {
+  transition:
+    transform 130ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    filter 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.lo-btn:active,
+.lo-icon-btn:active,
+.lo-theme-trigger:active,
+.lo-workspace-icon:active,
+.lo-chip:active,
+.lo-card-icon-btn:active,
+.lo-card-ctrl:active,
+.lo-check:active,
+.lo-counter-btn:active,
+.lo-inline-add:active,
+.lo-ai-send:active,
+.lo-create-tile:active,
+.lo-icon-choice:active {
+  transform: scale(0.97);
+}
+
+.lo-card {
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    opacity 160ms ease,
+    box-shadow 180ms ease;
+  animation: lo-card-enter 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lo-card.is-dragging {
+  opacity: 0.45;
+  transform: scale(0.985);
+}
+
+.lo-card.is-drop-target {
+  border-color: var(--lo-accent);
+  box-shadow: 0 0 0 2px var(--lo-accent-soft), var(--lo-shadow-card);
+}
+
+.lo-popover {
+  animation: lo-pop-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: top center;
+}
+
+.lo-modal-backdrop {
+  animation: lo-fade-in 160ms ease;
+}
+
+.lo-modal {
+  animation: lo-modal-enter 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lo-toast {
+  animation: lo-toast-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lo-ai-reply {
+  animation: lo-toast-enter 170ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes lo-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes lo-pop-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes lo-modal-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes lo-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes lo-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

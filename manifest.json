@@ -1,0 +1,27 @@
+{
+  "id": "./index.html",
+  "name": "LifeOS — Không gian hằng ngày",
+  "short_name": "LifeOS",
+  "description": "Không gian làm việc và quản lý đời sống cá nhân tối giản, trống mặc định và ưu tiên quyền riêng tư.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F2EDE4",
+  "theme_color": "#F2EDE4",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

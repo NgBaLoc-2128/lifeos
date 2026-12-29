@@ -1,0 +1,615 @@
+/* LifeOS AI Command Agent ("Gemini con")
+ * - Offline Vietnamese parser runs 100% locally (0 bytes sent out).
+ * - Optional Proxy URL / Session API Key stored strictly in sessionStorage (cleared on tab close).
+ * - Strict privacy toggle prevents existing card contents from being sent to remote AI.
+ */
+import {
+  clampNum,
+  clampStr,
+  sanitizeHttpsUrl,
+  sanitizeTime,
+  sanitizeUrl,
+  uid
+} from '../core/security.js';
+import {
+  THEMES,
+  addBlock,
+  getState,
+  removeBlock,
+  setTheme,
+  undo,
+  updateBlock
+} from '../core/storage.js';
+
+const AI_SESSION_KEY = 'lifeos.ai.session.v1';
+
+const ACTION_SCHEMA_GUIDE = `Chỉ trả về JSON hợp lệ theo cấu trúc:
+{
+  "reply": "Câu phản hồi tiếng Việt ngắn gọn, tự nhiên",
+  "actions": [
+    { "type": "create_block", "blockType": "note|todo|schedule|counter|links", "title": "...", "icon": "§|○|◷|№|⌁", "data": {} },
+    { "type": "add_todo", "blockId": "...", "text": "..." },
+    { "type": "toggle_todo", "blockId": "...", "match": "...", "done": true },
+    { "type": "add_schedule", "blockId": "...", "time": "HH:MM", "title": "...", "place": "" },
+    { "type": "adjust_counter", "blockId": "...", "delta": 1 },
+    { "type": "add_link", "blockId": "...", "label": "...", "url": "https://..." },
+    { "type": "delete_block", "blockId": "..." },
+    { "type": "set_icon", "blockId": "...", "icon": "◈" },
+    { "type": "set_theme", "theme": "sand-moss|smoke-blue|warm-wood|quiet-stone" },
+    { "type": "undo" }
+  ]
+}`;
+
+export function getAiConfig() {
+  try {
+    const raw = sessionStorage.getItem(AI_SESSION_KEY);
+    if (!raw) return { proxyUrl: '', sessionKey: '', model: 'gemini-2.5-flash' };
+    const parsed = JSON.parse(raw);
+    return {
+      proxyUrl: typeof parsed.proxyUrl === 'string' ? parsed.proxyUrl : '',
+      sessionKey: typeof parsed.sessionKey === 'string' ? parsed.sessionKey : '',
+      model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : 'gemini-2.5-flash'
+    };
+  } catch {
+    return { proxyUrl: '', sessionKey: '', model: 'gemini-2.5-flash' };
+  }
+}
+
+export function saveAiConfig({ proxyUrl = '', sessionKey = '', model = 'gemini-2.5-flash' }) {
+  const safeProxy = proxyUrl.trim() ? sanitizeHttpsUrl(proxyUrl.trim()) : '';
+  if (proxyUrl.trim() && !safeProxy) {
+    throw new Error('Proxy URL phải bắt đầu bằng https:// (hoặc localhost khi thử nghiệm).');
+  }
+  const clean = {
+    proxyUrl: safeProxy || '',
+    sessionKey: clampStr(sessionKey.trim(), 200, ''),
+    model: clampStr(model.trim(), 60, 'gemini-2.5-flash') || 'gemini-2.5-flash'
+  };
+  try {
+    sessionStorage.setItem(AI_SESSION_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore restricted sessionStorage
+  }
+  return clean;
+}
+
+export function clearAiConfig() {
+  try {
+    sessionStorage.removeItem(AI_SESSION_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function getAiModeLabel() {
+  const cfg = getAiConfig();
+  if (cfg.proxyUrl) return 'Proxy AI';
+  if (cfg.sessionKey) return 'Phiên AI';
+  return 'Cục bộ';
+}
+
+function norm(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .trim();
+}
+
+function findBlockByHint(blocks, hint, preferredType = null) {
+  const h = norm(hint);
+  if (!h) {
+    if (preferredType) return blocks.find((b) => b.type === preferredType) || null;
+    return null;
+  }
+  const exact = blocks.find((b) => norm(b.title) === h);
+  if (exact) return exact;
+  const partial = blocks.find((b) => norm(b.title).includes(h) || h.includes(norm(b.title)));
+  if (partial) return partial;
+  if (preferredType) return blocks.find((b) => b.type === preferredType) || null;
+  return null;
+}
+
+function extractTimeFromText(raw) {
+  const m1 = raw.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  if (m1) {
+    return {
+      time: sanitizeTime(`${m1[1]}:${m1[2]}`),
+      token: m1[0]
+    };
+  }
+  const m2 = raw.match(/\b([01]?\d|2[0-3])\s*h\s*([0-5]\d)?\b/i);
+  if (m2) {
+    const mins = m2[2] ? m2[2] : '00';
+    return {
+      time: sanitizeTime(`${m2[1]}:${mins}`),
+      token: m2[0]
+    };
+  }
+  return null;
+}
+
+function parseOfflineCommand(rawText) {
+  const text = rawText.trim();
+  const n = norm(text);
+  const st = getState();
+  const actions = [];
+
+  if (!text) return { reply: 'Bạn hãy nhập một câu lệnh tiếng Việt ngắn.', actions: [] };
+
+  // Undo
+  if (/^(hoan tac|undo|khoi phuc|quay lai)\b/.test(n)) {
+    return {
+      reply: 'Đã hoàn tác thao tác gần nhất.',
+      actions: [{ type: 'undo' }]
+    };
+  }
+
+  // Theme switch
+  if (/(theme|bang mau|mau nen|che do|giao dien|doi mau|chuyen sang|sang |toi )/.test(n) ||
+      ['cat am', 'xanh khoi', 'dem go', 'xam da'].some((k) => n === k)) {
+    if (/(cat am|reu|sand)/.test(n)) {
+      return { reply: 'Đã chuyển sang bảng màu Cát ấm & Rêu.', actions: [{ type: 'set_theme', theme: 'sand-moss' }] };
+    }
+    if (/(xanh khoi|smoke|xanh diu)/.test(n)) {
+      return { reply: 'Đã chuyển sang bảng màu Xanh khói dịu.', actions: [{ type: 'set_theme', theme: 'smoke-blue' }] };
+    }
+    if (/(dem go|go am|warm wood|che do toi|dark mode|ban dem)/.test(n)) {
+      return { reply: 'Đã chuyển sang bảng màu Đêm gỗ ấm.', actions: [{ type: 'set_theme', theme: 'warm-wood' }] };
+    }
+    if (/(xam da|stone|toi gian)/.test(n)) {
+      return { reply: 'Đã chuyển sang bảng màu Xám đá tĩnh.', actions: [{ type: 'set_theme', theme: 'quiet-stone' }] };
+    }
+    if (/(che do sang|light mode)/.test(n)) {
+      return { reply: 'Đã chuyển sang bảng màu Cát ấm & Rêu.', actions: [{ type: 'set_theme', theme: 'sand-moss' }] };
+    }
+  }
+
+  // Change icon of an existing card
+  const iconMatch = text.match(/^(?:đổi|doi)\s+icon\s+(.+?)\s+(?:thành|thanh|sang)\s+(\S+)$/i);
+  if (iconMatch) {
+    const target = findBlockByHint(st.blocks, iconMatch[1]);
+    if (target) {
+      return {
+        reply: `Đã đổi icon cho thẻ "${target.title}".`,
+        actions: [{ type: 'set_icon', blockId: target.id, icon: iconMatch[2].slice(0, 8) }]
+      };
+    }
+    return { reply: `Không tìm thấy thẻ nào khớp "${iconMatch[1]}".`, actions: [] };
+  }
+
+  // Delete block
+  if (/^(xoa|go|bo)\s+(the\s+)?/.test(n)) {
+    const targetHint = text.replace(/^(xóa|xoa|gỡ|go|bỏ|bo)\s+(thẻ\s+|the\s+)?/i, '').trim();
+    const target = findBlockByHint(st.blocks, targetHint);
+    if (target) {
+      return {
+        reply: `Đã xóa thẻ "${target.title}". Bạn có thể nhấn Hoàn tác nếu lỡ tay.`,
+        actions: [{ type: 'delete_block', blockId: target.id }]
+      };
+    }
+    return { reply: `Chưa tìm thấy thẻ "${targetHint}" để xóa.`, actions: [] };
+  }
+
+  // Toggle todo item done
+  if (/^(tick|danh dau|xong|hoan thanh)\s+/.test(n)) {
+    const matchText = text.replace(/^(tick|đánh dấu|danh dau|xong|hoàn thành|hoan thanh)\s+(mục\s+|việc\s+|muc\s+|viec\s+)?/i, '').trim();
+    const todoBlocks = st.blocks.filter((b) => b.type === 'todo');
+    for (const blk of todoBlocks) {
+      const item = blk.data.items.find((it) => norm(it.text).includes(norm(matchText)) || norm(matchText).includes(norm(it.text)));
+      if (item) {
+        return {
+          reply: `Đã đánh dấu hoàn thành "${item.text}".`,
+          actions: [{ type: 'toggle_todo', blockId: blk.id, itemId: item.id, done: true }]
+        };
+      }
+    }
+    return { reply: `Không tìm thấy mục việc khớp "${matchText}".`, actions: [] };
+  }
+
+  // Adjust counter (+ / -)
+  const incMatch = text.match(/^(tăng|tang|cộng|cong|thêm|them|\+|giảm|giam|trừ|tru|-)\s+(.+)$/i);
+  if (incMatch && /(tăng|tang|cộng|cong|giảm|giam|trừ|tru|\+|-)/i.test(incMatch[1])) {
+    const isMinus = /^(giảm|giam|trừ|tru|-)$/i.test(incMatch[1]);
+    const rest = incMatch[2].trim();
+    const numMatch = rest.match(/(\d+(?:[.,]\d+)?)/);
+    const amount = numMatch ? Number(numMatch[1].replace(',', '.')) : 1;
+    const nameHint = rest.replace(/(\d+(?:[.,]\d+)?)/, '').replace(/\b(vao|vào|cho|don vi|đơn vị)\b/gi, '').trim();
+    const counterBlk = findBlockByHint(st.blocks, nameHint, 'counter');
+    if (counterBlk) {
+      const delta = isMinus ? -Math.abs(amount) : Math.abs(amount);
+      return {
+        reply: `Đã ${isMinus ? 'giảm' : 'tăng'} ${Math.abs(amount)} cho "${counterBlk.title}".`,
+        actions: [{ type: 'adjust_counter', blockId: counterBlk.id, delta }]
+      };
+    }
+  }
+
+  // Link creation / addition
+  const urlMatch = text.match(/((?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(?:com|vn|org|net|io|dev|edu|app|google|me)(?:\/\S*)?)/i);
+  if (urlMatch && /(link|lien ket|url|trang|luu|mo)/.test(n)) {
+    const safeUrl = sanitizeUrl(urlMatch[1]);
+    if (safeUrl) {
+      const rest = text
+        .replace(urlMatch[1], '')
+        .replace(/^(?:(?:tạo|tao|thêm|them|lưu|luu)\s+)?(?:thẻ\s+|the\s+)?(?:liên kết|lien ket|link|url)\s*:?\s*/i, '')
+        .trim();
+      const label = rest || '';
+      const existingLinks = st.blocks.find((b) => b.type === 'links');
+      if (existingLinks && !/^(tạo|tao)\s+(thẻ|the)/i.test(text)) {
+        return {
+          reply: `Đã thêm liên kết vào thẻ "${existingLinks.title}".`,
+          actions: [{ type: 'add_link', blockId: existingLinks.id, label, url: safeUrl }]
+        };
+      }
+      return {
+        reply: 'Đã tạo thẻ Liên kết mới.',
+        actions: [{
+          type: 'create_block',
+          blockType: 'links',
+          title: 'Liên kết',
+          icon: '⌁',
+          data: { items: [{ id: uid('lk'), label, url: safeUrl }] }
+        }]
+      };
+    }
+  }
+
+  // Counter creation
+  if (/(bo dem|counter|theo doi)/.test(n)) {
+    let body = text.replace(/^(?:(?:tạo|tao|thêm|them)\s+)?(?:thẻ\s+|the\s+)?(?:bộ đếm|bo dem|counter)\s*:?\s*/i, '').trim();
+    let target = 0;
+    let unit = '';
+    const goalMatch = body.match(/(?:mục tiêu|muc tieu|goal|đích|dich)\s+(\d+(?:[.,]\d+)?)\s*([^\d,;]*)/i);
+    if (goalMatch) {
+      target = clampNum(goalMatch[1].replace(',', '.'), 0, 0, 1e8);
+      unit = goalMatch[2].trim();
+      body = body.replace(goalMatch[0], '').trim();
+    }
+    const title = body.replace(/[-:]+$/, '').trim() || 'Bộ đếm';
+    return {
+      reply: `Đã tạo bộ đếm "${title}"${target > 0 ? ` (mục tiêu ${target}${unit ? ` ${unit}` : ''})` : ''}.`,
+      actions: [{
+        type: 'create_block',
+        blockType: 'counter',
+        title,
+        icon: '№',
+        span: 'sm',
+        data: { value: 0, step: 1, target, unit }
+      }]
+    };
+  }
+
+  // Schedule creation / slot addition
+  const timeInfo = extractTimeFromText(text);
+  if (timeInfo && (/(lich|moc gio|nhac|gio|luc|tao|them)/.test(n) || /^\d{1,2}[:h]/i.test(text))) {
+    const cleanedTitle = text
+      .replace(/^(?:(?:tạo|tao|thêm|them|đặt|dat)\s+)?(?:thẻ\s+|the\s+)?(?:mốc giờ|moc gio|lịch|lich|nhắc|nhac)\s*:?\s*/i, '')
+      .replace(timeInfo.token, '')
+      .replace(/^\s*(?:lúc|luc|vào|vao|[-:,])\s*/i, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim() || 'Mốc mới';
+    const existingSched = st.blocks.find((b) => b.type === 'schedule');
+    if (existingSched && !/^(tạo|tao)\s+(thẻ|the)/i.test(text)) {
+      return {
+        reply: `Đã thêm mốc ${timeInfo.time} vào "${existingSched.title}".`,
+        actions: [{ type: 'add_schedule', blockId: existingSched.id, time: timeInfo.time, title: cleanedTitle, place: '' }]
+      };
+    }
+    return {
+      reply: `Đã tạo thẻ Mốc giờ với mốc ${timeInfo.time}.`,
+      actions: [{
+        type: 'create_block',
+        blockType: 'schedule',
+        title: 'Mốc giờ',
+        icon: '◷',
+        data: { items: [{ id: uid('sc'), time: timeInfo.time, title: cleanedTitle, place: '' }] }
+      }]
+    };
+  }
+
+  // Todo list creation or add item
+  if (/(viec can lam|viec|todo|checklist|danh sach|can lam)/.test(n)) {
+    const rawBody = text
+      .replace(/^(tạo|tao|thêm|them|lập|lap)\s+(thẻ\s+|the\s+)?(danh sách\s+|danh sach\s+)?(việc cần làm|viec can lam|việc|viec|todo|checklist|cần làm|can lam)\s*:?\s*/i, '')
+      .trim();
+
+    if (/^(them|thêm)\s+(viec|việc|muc|mục)\s+/i.test(text) && rawBody && !rawBody.includes(',') && !rawBody.includes(';')) {
+      const existingTodo = st.blocks.find((b) => b.type === 'todo');
+      if (existingTodo) {
+        return {
+          reply: `Đã thêm "${rawBody}" vào "${existingTodo.title}".`,
+          actions: [{ type: 'add_todo', blockId: existingTodo.id, text: rawBody }]
+        };
+      }
+    }
+
+    const parts = rawBody ? rawBody.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean) : [];
+    return {
+      reply: parts.length > 0 ? `Đã tạo thẻ Việc cần làm (${parts.length} mục).` : 'Đã tạo thẻ Việc cần làm trống.',
+      actions: [{
+        type: 'create_block',
+        blockType: 'todo',
+        title: 'Việc cần làm',
+        icon: '○',
+        data: { items: parts.map((p) => ({ id: uid('td'), text: p, done: false })) }
+      }]
+    };
+  }
+
+  // Note creation
+  if (/(ghi chu|note|luu y|viet)/.test(n)) {
+    const body = text
+      .replace(/^(tạo|tao|thêm|them|viết|viet|lưu|luu)\s+(thẻ\s+|the\s+)?(ghi chú|ghi chu|note|lưu ý|luu y)\s*:?\s*/i, '')
+      .trim();
+    return {
+      reply: 'Đã tạo thẻ Ghi chú mới.',
+      actions: [{
+        type: 'create_block',
+        blockType: 'note',
+        title: 'Ghi chú',
+        icon: '§',
+        data: { text: body }
+      }]
+    };
+  }
+
+  // Fallback: create a clean Note containing the user's text
+  actions.push({
+    type: 'create_block',
+    blockType: 'note',
+    title: 'Ghi chú nhanh',
+    icon: '§',
+    data: { text }
+  });
+  return {
+    reply: 'Đã lưu câu của bạn vào một thẻ Ghi chú nhanh (chế độ cục bộ).',
+    actions
+  };
+}
+
+function buildMinimalContext(state) {
+  if (state.aiPrivacyStrict) {
+    return {
+      privacy: 'strict',
+      currentTheme: state.theme,
+      note: 'Người dùng bật chế độ riêng tư tối đa; nội dung thẻ hiện có được giữ kín trên thiết bị.'
+    };
+  }
+  return {
+    privacy: 'standard',
+    currentTheme: state.theme,
+    blocks: state.blocks.slice(0, 40).map((b) => ({
+      id: b.id,
+      type: b.type,
+      title: b.title,
+      items: Array.isArray(b.data?.items)
+        ? b.data.items.slice(0, 20).map((it) => it.text || it.title || it.label || '').filter(Boolean)
+        : undefined
+    }))
+  };
+}
+
+function extractJsonObject(rawText) {
+  const trimmed = String(rawText || '').trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      return JSON.parse(candidate.slice(start, end + 1));
+    }
+    throw new Error('Phản hồi AI không phải JSON hợp lệ.');
+  }
+}
+
+async function callRemoteAi(promptText, cfg) {
+  const state = getState();
+  const context = buildMinimalContext(state);
+  const systemInstruction = `Bạn là "Gemini con", trợ lý tiếng Việt cho ứng dụng không gian làm việc tối giản LifeOS.\n${ACTION_SCHEMA_GUIDE}`;
+
+  if (cfg.proxyUrl) {
+    const safeProxy = sanitizeHttpsUrl(cfg.proxyUrl);
+    if (!safeProxy) throw new Error('Proxy URL không hợp lệ.');
+    const res = await fetch(safeProxy, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: promptText, context, schema: ACTION_SCHEMA_GUIDE })
+    });
+    if (!res.ok) throw new Error(`Proxy trả về lỗi HTTP ${res.status}.`);
+    const data = await res.json();
+    if (data && typeof data === 'object' && Array.isArray(data.actions)) return data;
+    if (typeof data?.text === 'string') return extractJsonObject(data.text);
+    throw new Error('Dữ liệu từ Proxy không đúng định dạng.');
+  }
+
+  // Session API Key path (only stored in sessionStorage RAM, never localStorage)
+  const model = encodeURIComponent(cfg.model || 'gemini-2.5-flash');
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': cfg.sessionKey
+    },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: systemInstruction }] },
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: `Ngữ cảnh: ${JSON.stringify(context)}\nLệnh: ${promptText}` }]
+        }
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature: 0.2
+      }
+    })
+  });
+  if (!res.ok) throw new Error(`Gemini API trả về lỗi HTTP ${res.status}.`);
+  const payload = await res.json();
+  const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  return extractJsonObject(text);
+}
+
+function executeValidatedActions(actions) {
+  if (!Array.isArray(actions)) return 0;
+  let count = 0;
+
+  for (const act of actions.slice(0, 12)) {
+    if (!act || typeof act !== 'object') continue;
+    switch (act.type) {
+      case 'create_block': {
+        const type = ['note', 'todo', 'schedule', 'counter', 'links'].includes(act.blockType)
+          ? act.blockType
+          : null;
+        if (!type) break;
+        addBlock(type, {
+          title: clampStr(act.title, 100, ''),
+          icon: clampStr(act.icon, 24, ''),
+          span: ['sm', 'md', 'lg'].includes(act.span) ? act.span : undefined,
+          data: act.data
+        });
+        count += 1;
+        break;
+      }
+      case 'add_todo': {
+        const text = clampStr(act.text, 400, '').trim();
+        if (!text) break;
+        const target = getState().blocks.find((b) => b.id === act.blockId && b.type === 'todo');
+        if (!target) break;
+        updateBlock(target.id, (blk) => {
+          blk.data.items.push({ id: uid('td'), text, done: false });
+          return blk;
+        });
+        count += 1;
+        break;
+      }
+      case 'toggle_todo': {
+        const target = getState().blocks.find((b) => b.id === act.blockId && b.type === 'todo');
+        if (!target) break;
+        updateBlock(target.id, (blk) => {
+          let item = act.itemId ? blk.data.items.find((x) => x.id === act.itemId) : null;
+          if (!item && act.match) {
+            const m = norm(act.match);
+            item = blk.data.items.find((x) => norm(x.text).includes(m));
+          }
+          if (item) item.done = act.done !== undefined ? Boolean(act.done) : !item.done;
+          return blk;
+        });
+        count += 1;
+        break;
+      }
+      case 'add_schedule': {
+        const title = clampStr(act.title, 300, '').trim();
+        if (!title) break;
+        const target = getState().blocks.find((b) => b.id === act.blockId && b.type === 'schedule');
+        if (!target) break;
+        updateBlock(target.id, (blk) => {
+          blk.data.items.push({
+            id: uid('sc'),
+            time: sanitizeTime(act.time),
+            title,
+            place: clampStr(act.place, 160, '').trim()
+          });
+          blk.data.items.sort((a, b) => a.time.localeCompare(b.time));
+          return blk;
+        });
+        count += 1;
+        break;
+      }
+      case 'adjust_counter': {
+        const target = getState().blocks.find((b) => b.id === act.blockId && b.type === 'counter');
+        if (!target) break;
+        const delta = clampNum(act.delta, 0, -1e6, 1e6);
+        updateBlock(target.id, (blk) => {
+          blk.data.value = clampNum(Number((blk.data.value + delta).toFixed(4)), 0, -1e8, 1e8);
+          return blk;
+        });
+        count += 1;
+        break;
+      }
+      case 'add_link': {
+        const safeHref = sanitizeUrl(act.url);
+        if (!safeHref) break;
+        const target = getState().blocks.find((b) => b.id === act.blockId && b.type === 'links');
+        if (!target) break;
+        updateBlock(target.id, (blk) => {
+          blk.data.items.push({
+            id: uid('lk'),
+            label: clampStr(act.label, 140, '').trim(),
+            url: safeHref
+          });
+          return blk;
+        });
+        count += 1;
+        break;
+      }
+      case 'delete_block': {
+        if (removeBlock(act.blockId)) count += 1;
+        break;
+      }
+      case 'set_icon': {
+        const icon = clampStr(act.icon, 24, '').trim();
+        if (!icon) break;
+        const target = getState().blocks.find((b) => b.id === act.blockId);
+        if (!target) break;
+        updateBlock(target.id, (blk) => {
+          blk.icon = icon;
+          return blk;
+        });
+        count += 1;
+        break;
+      }
+      case 'set_theme': {
+        if (THEMES.some((t) => t.id === act.theme)) {
+          setTheme(act.theme);
+          count += 1;
+        }
+        break;
+      }
+      case 'undo': {
+        if (undo()) count += 1;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  return count;
+}
+
+export async function runAgentCommand(inputText) {
+  const text = String(inputText || '').trim();
+  if (!text) return { reply: '', mode: getAiModeLabel(), executed: 0 };
+
+  const cfg = getAiConfig();
+  let plan;
+  let mode = 'Cục bộ';
+
+  if (cfg.proxyUrl || cfg.sessionKey) {
+    try {
+      plan = await callRemoteAi(text, cfg);
+      mode = cfg.proxyUrl ? 'Proxy AI' : 'Phiên AI';
+    } catch (err) {
+      const fallback = parseOfflineCommand(text);
+      const executed = executeValidatedActions(fallback.actions);
+      return {
+        reply: `${err.message} Đã chuyển sang xử lý cục bộ: ${fallback.reply}`,
+        mode: 'Cục bộ',
+        executed
+      };
+    }
+  } else {
+    plan = parseOfflineCommand(text);
+  }
+
+  const executed = executeValidatedActions(plan?.actions || []);
+  const reply = clampStr(plan?.reply, 300, executed > 0 ? 'Đã thực hiện.' : 'Chưa có thay đổi nào.');
+  return { reply, mode, executed };
+}
