@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lifeos-shell-v2';
+const CACHE_NAME = 'lifeos-shell-v3';
 const APP_SHELL = [
   './',
   './index.html',
@@ -45,19 +45,16 @@ self.addEventListener('fetch', (event) => {
   // Only cache same-origin static app shell assets; never cache API/cross-origin data.
   if (url.origin !== self.location.origin) return;
 
+  // Network-First so GitHub Pages updates appear immediately on load, with offline cache fallback.
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached || caches.match('./index.html'));
-
-      return cached || networkFetch;
-    })
+    fetch(request)
+      .then((response) => {
+        if (response && response.ok && response.type === 'basic') {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request).then((cached) => cached || caches.match('./index.html')))
   );
 });

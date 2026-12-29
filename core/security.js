@@ -256,7 +256,7 @@ export function createEmptyState() {
     pages: [
       {
         id: 'pg_home',
-        title: 'Không gian hôm nay',
+        title: 'Trang hôm nay',
         icon: '◈',
         blocks: []
       }
@@ -282,18 +282,21 @@ export function sanitizeWorkspaceState(raw) {
       let id = clampStr(p.id, 64, '').trim();
       if (!id || seenPageIds.has(id)) id = uid('pg');
       seenPageIds.add(id);
+      const rawTitle = clampStr(p.title, 80, 'Trang mới').trim() || 'Trang mới';
+      const title = (id === 'pg_home' && rawTitle === 'Không gian hôm nay') ? 'Trang hôm nay' : rawTitle;
       pages.push({
         id,
-        title: clampStr(p.title, 80, 'Trang mới').trim() || 'Trang mới',
+        title,
         icon: clampStr(p.icon, 32, '◇').trim() || '◇',
         blocks: sanitizeBlocksList(p.blocks, seenBlockIds)
       });
     }
   } else {
     // Seamless migration from v1 single-page schema
+    const legacyTitle = clampStr(raw.workspaceTitle, 80, 'Trang hôm nay').trim() || 'Trang hôm nay';
     pages.push({
       id: 'pg_home',
-      title: clampStr(raw.workspaceTitle, 80, 'Không gian hôm nay').trim() || 'Không gian hôm nay',
+      title: legacyTitle === 'Không gian hôm nay' ? 'Trang hôm nay' : legacyTitle,
       icon: clampStr(raw.workspaceIcon, 32, '◈').trim() || '◈',
       blocks: sanitizeBlocksList(raw.blocks, seenBlockIds)
     });

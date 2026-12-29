@@ -20,11 +20,11 @@ import { renderCounterWidget } from './counter.js';
 import { renderLinksWidget } from './links.js';
 
 export const WIDGET_META = [
-  { type: 'note', glyph: '§', name: 'Ghi chú', desc: 'Trang giấy soạn nhanh, tự lưu cục bộ' },
-  { type: 'todo', glyph: '○', name: 'Việc cần làm', desc: 'Danh sách tick gọn & theo dõi hoàn thành' },
-  { type: 'schedule', glyph: '◷', name: 'Mốc giờ', desc: 'Sắp xếp tự động theo khung thời gian' },
-  { type: 'counter', glyph: '№', name: 'Bộ đếm', desc: 'Theo dõi con số & mục tiêu tùy chọn' },
-  { type: 'links', glyph: '⌁', name: 'Liên kết', desc: 'Lưu trang hay dùng, lọc URL an toàn' }
+  { type: 'note', glyph: '§', name: 'Sổ ghi chú', desc: 'Viết nháp, lưu ý tưởng hoặc kiến thức nhanh' },
+  { type: 'todo', glyph: '○', name: 'Danh sách việc', desc: 'Các việc cần làm, bấm đánh dấu khi hoàn thành' },
+  { type: 'schedule', glyph: '◷', name: 'Thời gian biểu', desc: 'Lịch học, lịch hẹn sắp xếp theo khung giờ' },
+  { type: 'counter', glyph: '№', name: 'Theo dõi mục tiêu', desc: 'Đếm tiến độ hằng ngày (trang sách, buổi tập, ly nước...)' },
+  { type: 'links', glyph: '⌁', name: 'Trang web hay dùng', desc: 'Lưu các đường dẫn thường mở để bấm vào nhanh' }
 ];
 
 const RENDERERS = {
@@ -106,14 +106,14 @@ export function createCardElement(block, callbacks = {}) {
     'aria-label': `Tùy chọn cho ${block.title}`,
     onClick: () => {
       const items = [
-        { type: 'label', label: 'Độ rộng thẻ' },
-        { label: 'Nhỏ (1/3)', active: block.span === 'sm', onClick: () => setBlockSpan(block.id, 'sm') },
-        { label: 'Vừa (1/2)', active: block.span === 'md', onClick: () => setBlockSpan(block.id, 'md') },
-        { label: 'Rộng cả hàng', active: block.span === 'lg', onClick: () => setBlockSpan(block.id, 'lg') },
+        { type: 'label', label: 'Kích thước thẻ' },
+        { label: 'Nhỏ (1/3 hàng)', active: block.span === 'sm', onClick: () => setBlockSpan(block.id, 'sm') },
+        { label: 'Vừa (nửa hàng)', active: block.span === 'md', onClick: () => setBlockSpan(block.id, 'md') },
+        { label: 'Rộng (cả hàng)', active: block.span === 'lg', onClick: () => setBlockSpan(block.id, 'lg') },
         { type: 'separator' },
-        { label: 'Đổi biểu tượng...', icon: block.icon || '◈', onClick: () => openIconPicker(iconBtn, block.icon, (k) => updateBlock(block.id, (b) => { b.icon = k; return b; })) },
-        { label: 'Đưa lên trước', icon: 'ui:moveUp', disabled: isFirst, onClick: () => moveBlockStep(block.id, -1) },
-        { label: 'Đưa xuống sau', icon: 'ui:moveDown', disabled: isLast, onClick: () => moveBlockStep(block.id, 1) }
+        { label: 'Đổi biểu tượng thẻ...', icon: block.icon || '◈', onClick: () => openIconPicker(iconBtn, block.icon, (k) => updateBlock(block.id, (b) => { b.icon = k; return b; })) },
+        { label: 'Chuyển lên trên', icon: 'ui:moveUp', disabled: isFirst, onClick: () => moveBlockStep(block.id, -1) },
+        { label: 'Chuyển xuống dưới', icon: 'ui:moveDown', disabled: isLast, onClick: () => moveBlockStep(block.id, 1) }
       ];
 
       if (menuExtras.length > 0) {
@@ -124,7 +124,7 @@ export function createCardElement(block, callbacks = {}) {
       items.push(
         { type: 'separator' },
         {
-          label: 'Xóa thẻ',
+          label: 'Xóa thẻ này',
           icon: 'ui:trash',
           danger: true,
           onClick: () => {
