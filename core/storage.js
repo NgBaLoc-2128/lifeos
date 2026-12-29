@@ -1,4 +1,4 @@
-/* LifeOS Local State Store with Undo/Redo & Safe Persistence */
+/* LifeOS Multi-Page Local Store (Schema v2) with Undo/Redo */
 import {
   DEFAULT_ICONS,
   createEmptyState,
@@ -13,33 +13,37 @@ export const THEMES = [
   {
     id: 'sand-moss',
     name: 'Cát ấm & Rêu',
-    desc: 'Sáng dịu, vân giấy mịn',
-    bg: '#F2EDE4',
-    accent: '#4A6350',
+    desc: 'Cotton ấm, nhấn rêu trầm',
+    canvas: '#EFECE6',
+    bg: '#F7F5F0',
+    accent: '#3D5E47',
     mode: 'light'
   },
   {
     id: 'smoke-blue',
     name: 'Xanh khói dịu',
-    desc: 'Thoáng mát, nhẹ mắt',
-    bg: '#E9EEF2',
-    accent: '#3D6885',
+    desc: 'Sáng trong, thoáng nhẹ',
+    canvas: '#E7EDF2',
+    bg: '#F2F6FA',
+    accent: '#2F6284',
     mode: 'light'
   },
   {
     id: 'warm-wood',
     name: 'Đêm gỗ ấm',
-    desc: 'Tối ấm, không đen gắt',
-    bg: '#1A1715',
-    accent: '#C8956B',
+    desc: 'Tối êm, hổ phách trầm',
+    canvas: '#141210',
+    bg: '#1B1816',
+    accent: '#D09B6E',
     mode: 'dark'
   },
   {
     id: 'quiet-stone',
     name: 'Xám đá tĩnh',
-    desc: 'Tối giản, yên tĩnh',
-    bg: '#16181A',
-    accent: '#7FA39B',
+    desc: 'Tối giản, tĩnh lặng',
+    canvas: '#111315',
+    bg: '#171A1D',
+    accent: '#7BA69C',
     mode: 'dark'
   }
 ];
@@ -82,29 +86,24 @@ function cloneState(st) {
 function persist(st) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
-  } catch {
-    // Storage quota or restricted iframe mode — keep running in memory
-  }
+  } catch {}
 }
 
 let state = loadInitialState();
+let activeFilter = 'all'; // Transient UI lens filter: 'all' | widget type
 const undoStack = [];
 const redoStack = [];
 const listeners = new Set();
 
 function pushUndo(snapshot) {
   undoStack.push(snapshot);
-  if (undoStack.length > MAX_HISTORY) {
-    undoStack.shift();
-  }
+  if (undoStack.length > MAX_HISTORY) undoStack.shift();
   redoStack.length = 0;
 }
 
 function notify(meta = { render: true }) {
   persist(state);
-  for (const fn of listeners) {
-    fn(state, meta);
-  }
+  for (const fn of listeners) fn(state, meta);
 }
 
 export function subscribe(fn) {
@@ -116,32 +115,87 @@ export function getState() {
   return state;
 }
 
+export function getActivePage(st = state) {
+  return st.pages.find((p) => p.id === st.activePageId) || st.pages[0];
+}
+
+export function getActiveBlocks(st = state) {
+  return getActivePage(st)?.blocks || [];
+}
+
+export function getActiveFilter() {
+  return activeFilter;
+}
+
+export function setActiveFilter(filterKey) {
+  const valid = new Set(['all', 'note', 'todo', 'schedule', 'counter', 'links']);
+  activeFilter = valid.has(filterKey) ? filterKey : 'all';
+  for (const fn of listeners) fn(state, { render: true, reason: 'filter' });
+}
+
 export function canUndo() {
   return undoStack.length > 0;
 }
 
-export function addBlock(type, initial = {}) {
+/* Page management */
+export function addPage(title = '', icon = '◇') {
   const snapshot = cloneState(state);
-  const blockData = defaultDataFor(type, initial.data);
-  const block = {
-    id: uid(type.slice(0, 2)),
-    type,
-    title: typeof initial.title === 'string' && initial.title.trim()
-      ? initial.title.trim().slice(0, 100)
-      : DEFAULT_BLOCK_TITLES[type] || 'Thẻ mới',
-    icon: initial.icon || DEFAULT_ICONS[type] || '◈',
-    span: initial.span || (type === 'counter' ? 'sm' : 'md'),
-    data: blockData,
-    updatedAt: Date.now()
+  const page = {
+    id: uid('pg'),
+    title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 80) : 'Trang mới',
+    icon: typeof icon === 'string' && icon.trim() ? icon.trim().slice(0, 32) : '◇',
+    blocks: []
   };
-  const nextBlocks = [...state.blocks, block];
-  const sanitized = sanitizeWorkspaceState({ ...state, blocks: nextBlocks });
+  const next = sanitizeWorkspaceState({
+    ...state,
+    activePageId: page.id,
+    pages: [...state.pages, page]
+  });
   pushUndo(snapshot);
-  state = sanitized;
-  notify({ render: true, focusBlockId: block.id });
-  return state.blocks[state.blocks.length - 1];
+  state = next;
+  activeFilter = 'all';
+  notify({ render: true, reason: 'add-page', focusPageTitle: true });
+  return getActivePage(state);
 }
 
+export function selectPage(pageId) {
+  if (!state.pages.some((p) => p.id === pageId)) return false;
+  state = { ...state, activePageId: pageId };
+  activeFilter = 'all';
+  notify({ render: true, reason: 'select-page' });
+  return true;
+}
+
+export function updatePageMeta(pageId, patch, options = {}) {
+  const { render = true, recordUndo = false } = options;
+  const idx = state.pages.findIndex((p) => p.id === pageId);
+  if (idx === -1) return null;
+  const snapshot = recordUndo ? cloneState(state) : null;
+  const nextPages = state.pages.map((p, i) => (i === idx ? { ...p, ...patch } : p));
+  const next = sanitizeWorkspaceState({ ...state, pages: nextPages });
+  if (snapshot) pushUndo(snapshot);
+  state = next;
+  notify({ render, reason: 'page-meta' });
+  return state.pages[idx];
+}
+
+export function removePage(pageId) {
+  const target = state.pages.find((p) => p.id === pageId);
+  if (!target) return null;
+  const snapshot = cloneState(state);
+  pushUndo(snapshot);
+  let remaining = state.pages.filter((p) => p.id !== pageId);
+  if (remaining.length === 0) {
+    remaining = [createEmptyState().pages[0]];
+  }
+  const nextActive = remaining.some((p) => p.id === state.activePageId) ? state.activePageId : remaining[0].id;
+  state = { ...state, activePageId: nextActive, pages: remaining };
+  activeFilter = 'all';
+  notify({ render: true, reason: 'remove-page', removedTitle: target.title });
+  return target;
+}
+
+/* Block management scoped to active page */
 function defaultDataFor(type, partial) {
   const p = partial && typeof partial === 'object' ? partial : {};
   switch (type) {
@@ -165,59 +219,104 @@ function defaultDataFor(type, partial) {
   }
 }
 
+export function addBlock(type, initial = {}) {
+  const snapshot = cloneState(state);
+  const page = getActivePage(state);
+  const block = {
+    id: uid(type.slice(0, 2)),
+    type,
+    title: typeof initial.title === 'string' && initial.title.trim()
+      ? initial.title.trim().slice(0, 100)
+      : DEFAULT_BLOCK_TITLES[type] || 'Thẻ mới',
+    icon: initial.icon || DEFAULT_ICONS[type] || '◈',
+    span: initial.span || (type === 'counter' ? 'sm' : 'md'),
+    data: defaultDataFor(type, initial.data),
+    updatedAt: Date.now()
+  };
+  const nextPages = state.pages.map((p) => (
+    p.id === page.id ? { ...p, blocks: [...p.blocks, block] } : p
+  ));
+  const sanitized = sanitizeWorkspaceState({ ...state, pages: nextPages });
+  pushUndo(snapshot);
+  state = sanitized;
+  if (activeFilter !== 'all' && activeFilter !== type) activeFilter = 'all';
+  notify({ render: true, focusBlockId: block.id, reason: 'add-block' });
+  const updatedBlocks = getActiveBlocks(state);
+  return updatedBlocks[updatedBlocks.length - 1];
+}
+
 export function updateBlock(id, updaterFn, options = {}) {
   const { recordUndo = true, render = true } = options;
-  const idx = state.blocks.findIndex((b) => b.id === id);
-  if (idx === -1) return null;
+  const pageIdx = state.pages.findIndex((p) => p.blocks.some((b) => b.id === id));
+  if (pageIdx === -1) return null;
+  const blkIdx = state.pages[pageIdx].blocks.findIndex((b) => b.id === id);
 
   const snapshot = recordUndo ? cloneState(state) : null;
-  const current = cloneState(state.blocks[idx]);
+  const current = cloneState(state.pages[pageIdx].blocks[blkIdx]);
   const updated = updaterFn(current) || current;
   updated.updatedAt = Date.now();
 
-  const nextBlocks = [...state.blocks];
-  nextBlocks[idx] = updated;
-  const sanitized = sanitizeWorkspaceState({ ...state, blocks: nextBlocks });
+  const nextPages = cloneState(state.pages);
+  nextPages[pageIdx].blocks[blkIdx] = updated;
+  const sanitized = sanitizeWorkspaceState({ ...state, pages: nextPages });
   if (snapshot) pushUndo(snapshot);
   state = sanitized;
   notify({ render, reason: 'update-block', blockId: id });
-  return state.blocks[idx];
+  return state.pages[pageIdx].blocks[blkIdx];
 }
 
 export function removeBlock(id) {
-  const target = state.blocks.find((b) => b.id === id);
-  if (!target) return null;
+  const pageIdx = state.pages.findIndex((p) => p.blocks.some((b) => b.id === id));
+  if (pageIdx === -1) return null;
+  const target = state.pages[pageIdx].blocks.find((b) => b.id === id);
   const snapshot = cloneState(state);
   pushUndo(snapshot);
-  state = {
-    ...state,
-    blocks: state.blocks.filter((b) => b.id !== id)
-  };
+  const nextPages = state.pages.map((p, i) => (
+    i === pageIdx ? { ...p, blocks: p.blocks.filter((b) => b.id !== id) } : p
+  ));
+  state = { ...state, pages: nextPages };
   notify({ render: true, reason: 'remove-block', removedTitle: target.title });
   return target;
 }
 
 export function reorderBlocks(fromId, toId) {
   if (!fromId || !toId || fromId === toId) return false;
-  const fromIdx = state.blocks.findIndex((b) => b.id === fromId);
-  const toIdx = state.blocks.findIndex((b) => b.id === toId);
+  const page = getActivePage(state);
+  const fromIdx = page.blocks.findIndex((b) => b.id === fromId);
+  const toIdx = page.blocks.findIndex((b) => b.id === toId);
   if (fromIdx === -1 || toIdx === -1) return false;
 
   const snapshot = cloneState(state);
-  const nextBlocks = [...state.blocks];
+  const nextBlocks = [...page.blocks];
   const [moved] = nextBlocks.splice(fromIdx, 1);
   nextBlocks.splice(toIdx, 0, moved);
+  const nextPages = state.pages.map((p) => (p.id === page.id ? { ...p, blocks: nextBlocks } : p));
   pushUndo(snapshot);
-  state = { ...state, blocks: nextBlocks };
+  state = { ...state, pages: nextPages };
   notify({ render: true, reason: 'reorder' });
   return true;
+}
+
+export function moveBlockStep(id, delta) {
+  const page = getActivePage(state);
+  const idx = page.blocks.findIndex((b) => b.id === id);
+  const targetIdx = idx + delta;
+  if (idx === -1 || targetIdx < 0 || targetIdx >= page.blocks.length) return false;
+  return reorderBlocks(id, page.blocks[targetIdx].id);
+}
+
+export function setBlockSpan(id, span) {
+  if (!['sm', 'md', 'lg'].includes(span)) return null;
+  return updateBlock(id, (blk) => {
+    blk.span = span;
+    return blk;
+  }, { recordUndo: false, render: true });
 }
 
 export function cycleBlockSpan(id) {
   const order = ['sm', 'md', 'lg'];
   return updateBlock(id, (blk) => {
-    const idx = order.indexOf(blk.span);
-    blk.span = order[(idx + 1) % order.length];
+    blk.span = order[(order.indexOf(blk.span) + 1) % order.length];
     return blk;
   }, { recordUndo: false, render: true });
 }
@@ -226,6 +325,18 @@ export function setTheme(themeId) {
   if (!THEMES.some((t) => t.id === themeId)) return;
   state = sanitizeWorkspaceState({ ...state, theme: themeId, autoNight: false });
   notify({ render: true, reason: 'theme' });
+}
+
+export function toggleSidebar(force) {
+  const next = typeof force === 'boolean' ? force : !state.sidebarCollapsed;
+  state = { ...state, sidebarCollapsed: next };
+  notify({ render: false, reason: 'sidebar' });
+}
+
+export function setLayoutMode(mode) {
+  if (mode !== 'grid' && mode !== 'stack') return;
+  state = { ...state, layoutMode: mode };
+  notify({ render: true, reason: 'layout' });
 }
 
 export function updateSettings(patch, options = {}) {
@@ -238,12 +349,14 @@ export function replaceWorkspace(rawNewState) {
   const snapshot = cloneState(state);
   pushUndo(snapshot);
   state = sanitizeWorkspaceState(rawNewState);
+  activeFilter = 'all';
   notify({ render: true, reason: 'replace' });
   return state;
 }
 
 export function resetWorkspaceEmpty() {
   state = createEmptyState();
+  activeFilter = 'all';
   undoStack.length = 0;
   redoStack.length = 0;
   notify({ render: true, reason: 'reset' });

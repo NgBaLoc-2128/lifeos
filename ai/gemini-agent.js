@@ -1,7 +1,7 @@
-/* LifeOS AI Command Agent ("Gemini con")
+/* LifeOS v2 AI Command Agent ("Gemini con")
  * - Offline Vietnamese parser runs 100% locally (0 bytes sent out).
+ * - Supports pages ("tạo trang ...", "chuyển sang trang ...") and all 5 block types.
  * - Optional Proxy URL / Session API Key stored strictly in sessionStorage (cleared on tab close).
- * - Strict privacy toggle prevents existing card contents from being sent to remote AI.
  */
 import {
   clampNum,
@@ -14,8 +14,11 @@ import {
 import {
   THEMES,
   addBlock,
+  addPage,
+  getActiveBlocks,
   getState,
   removeBlock,
+  selectPage,
   setTheme,
   undo,
   updateBlock
@@ -27,6 +30,8 @@ const ACTION_SCHEMA_GUIDE = `Chỉ trả về JSON hợp lệ theo cấu trúc:
 {
   "reply": "Câu phản hồi tiếng Việt ngắn gọn, tự nhiên",
   "actions": [
+    { "type": "create_page", "title": "...", "icon": "◇" },
+    { "type": "select_page", "pageId": "..." },
     { "type": "create_block", "blockType": "note|todo|schedule|counter|links", "title": "...", "icon": "§|○|◷|№|⌁", "data": {} },
     { "type": "add_todo", "blockId": "...", "text": "..." },
     { "type": "toggle_todo", "blockId": "...", "match": "...", "done": true },
@@ -67,18 +72,14 @@ export function saveAiConfig({ proxyUrl = '', sessionKey = '', model = 'gemini-2
   };
   try {
     sessionStorage.setItem(AI_SESSION_KEY, JSON.stringify(clean));
-  } catch {
-    // Ignore restricted sessionStorage
-  }
+  } catch {}
   return clean;
 }
 
 export function clearAiConfig() {
   try {
     sessionStorage.removeItem(AI_SESSION_KEY);
-  } catch {
-    // Ignore
-  }
+  } catch {}
 }
 
 export function getAiModeLabel() {
@@ -100,33 +101,20 @@ function norm(s) {
 function findBlockByHint(blocks, hint, preferredType = null) {
   const h = norm(hint);
   if (!h) {
-    if (preferredType) return blocks.find((b) => b.type === preferredType) || null;
-    return null;
+    return preferredType ? blocks.find((b) => b.type === preferredType) || null : null;
   }
-  const exact = blocks.find((b) => norm(b.title) === h);
-  if (exact) return exact;
-  const partial = blocks.find((b) => norm(b.title).includes(h) || h.includes(norm(b.title)));
-  if (partial) return partial;
-  if (preferredType) return blocks.find((b) => b.type === preferredType) || null;
-  return null;
+  return (
+    blocks.find((b) => norm(b.title) === h) ||
+    blocks.find((b) => norm(b.title).includes(h) || h.includes(norm(b.title))) ||
+    (preferredType ? blocks.find((b) => b.type === preferredType) || null : null)
+  );
 }
 
 function extractTimeFromText(raw) {
   const m1 = raw.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
-  if (m1) {
-    return {
-      time: sanitizeTime(`${m1[1]}:${m1[2]}`),
-      token: m1[0]
-    };
-  }
+  if (m1) return { time: sanitizeTime(`${m1[1]}:${m1[2]}`), token: m1[0] };
   const m2 = raw.match(/\b([01]?\d|2[0-3])\s*h\s*([0-5]\d)?\b/i);
-  if (m2) {
-    const mins = m2[2] ? m2[2] : '00';
-    return {
-      time: sanitizeTime(`${m2[1]}:${mins}`),
-      token: m2[0]
-    };
-  }
+  if (m2) return { time: sanitizeTime(`${m2[1]}:${m2[2] || '00'}`), token: m2[0] };
   return null;
 }
 
@@ -134,22 +122,49 @@ function parseOfflineCommand(rawText) {
   const text = rawText.trim();
   const n = norm(text);
   const st = getState();
-  const actions = [];
+  const blocks = getActiveBlocks(st);
 
   if (!text) return { reply: 'Bạn hãy nhập một câu lệnh tiếng Việt ngắn.', actions: [] };
 
   // Undo
   if (/^(hoan tac|undo|khoi phuc|quay lai)\b/.test(n)) {
+    return { reply: 'Đã hoàn tác thao tác gần nhất.', actions: [{ type: 'undo' }] };
+  }
+
+  // Create page / switch page
+  const createPageMatch = text.match(/^(?:tạo|tao|thêm|them|mở|mo)\s+(?:trang|không gian|khong gian)\s+(?:mới\s+|moi\s+)?:?\s*(.+)$/i);
+  if (createPageMatch) {
+    const title = createPageMatch[1].trim();
+    const existing = st.pages.find((p) => norm(p.title) === norm(title));
+    if (existing) {
+      return {
+        reply: `Đã chuyển sang trang "${existing.title}".`,
+        actions: [{ type: 'select_page', pageId: existing.id }]
+      };
+    }
     return {
-      reply: 'Đã hoàn tác thao tác gần nhất.',
-      actions: [{ type: 'undo' }]
+      reply: `Đã tạo trang mới "${title}".`,
+      actions: [{ type: 'create_page', title, icon: '◇' }]
     };
+  }
+
+  const switchPageMatch = text.match(/^(?:chuyển|chuyen|qua|về|ve|sang)\s+(?:trang|không gian|khong gian)\s+(.+)$/i);
+  if (switchPageMatch) {
+    const hint = norm(switchPageMatch[1]);
+    const target = st.pages.find((p) => norm(p.title).includes(hint) || hint.includes(norm(p.title)));
+    if (target) {
+      return {
+        reply: `Đã chuyển sang trang "${target.title}".`,
+        actions: [{ type: 'select_page', pageId: target.id }]
+      };
+    }
+    return { reply: `Chưa tìm thấy trang "${switchPageMatch[1]}".`, actions: [] };
   }
 
   // Theme switch
   if (/(theme|bang mau|mau nen|che do|giao dien|doi mau|chuyen sang|sang |toi )/.test(n) ||
       ['cat am', 'xanh khoi', 'dem go', 'xam da'].some((k) => n === k)) {
-    if (/(cat am|reu|sand)/.test(n)) {
+    if (/(cat am|reu|sand|che do sang|light mode)/.test(n)) {
       return { reply: 'Đã chuyển sang bảng màu Cát ấm & Rêu.', actions: [{ type: 'set_theme', theme: 'sand-moss' }] };
     }
     if (/(xanh khoi|smoke|xanh diu)/.test(n)) {
@@ -161,48 +176,33 @@ function parseOfflineCommand(rawText) {
     if (/(xam da|stone|toi gian)/.test(n)) {
       return { reply: 'Đã chuyển sang bảng màu Xám đá tĩnh.', actions: [{ type: 'set_theme', theme: 'quiet-stone' }] };
     }
-    if (/(che do sang|light mode)/.test(n)) {
-      return { reply: 'Đã chuyển sang bảng màu Cát ấm & Rêu.', actions: [{ type: 'set_theme', theme: 'sand-moss' }] };
-    }
   }
 
-  // Change icon of an existing card
+  // Change icon
   const iconMatch = text.match(/^(?:đổi|doi)\s+icon\s+(.+?)\s+(?:thành|thanh|sang)\s+(\S+)$/i);
   if (iconMatch) {
-    const target = findBlockByHint(st.blocks, iconMatch[1]);
-    if (target) {
-      return {
-        reply: `Đã đổi icon cho thẻ "${target.title}".`,
-        actions: [{ type: 'set_icon', blockId: target.id, icon: iconMatch[2].slice(0, 8) }]
-      };
-    }
-    return { reply: `Không tìm thấy thẻ nào khớp "${iconMatch[1]}".`, actions: [] };
+    const target = findBlockByHint(blocks, iconMatch[1]);
+    return target
+      ? { reply: `Đã đổi biểu tượng cho thẻ "${target.title}".`, actions: [{ type: 'set_icon', blockId: target.id, icon: iconMatch[2].slice(0, 8) }] }
+      : { reply: `Không tìm thấy thẻ nào khớp "${iconMatch[1]}".`, actions: [] };
   }
 
   // Delete block
   if (/^(xoa|go|bo)\s+(the\s+)?/.test(n)) {
     const targetHint = text.replace(/^(xóa|xoa|gỡ|go|bỏ|bo)\s+(thẻ\s+|the\s+)?/i, '').trim();
-    const target = findBlockByHint(st.blocks, targetHint);
-    if (target) {
-      return {
-        reply: `Đã xóa thẻ "${target.title}". Bạn có thể nhấn Hoàn tác nếu lỡ tay.`,
-        actions: [{ type: 'delete_block', blockId: target.id }]
-      };
-    }
-    return { reply: `Chưa tìm thấy thẻ "${targetHint}" để xóa.`, actions: [] };
+    const target = findBlockByHint(blocks, targetHint);
+    return target
+      ? { reply: `Đã xóa thẻ "${target.title}". Nhấn Hoàn tác nếu lỡ tay.`, actions: [{ type: 'delete_block', blockId: target.id }] }
+      : { reply: `Chưa tìm thấy thẻ "${targetHint}" để xóa.`, actions: [] };
   }
 
   // Toggle todo item done
   if (/^(tick|danh dau|xong|hoan thanh)\s+/.test(n)) {
     const matchText = text.replace(/^(tick|đánh dấu|danh dau|xong|hoàn thành|hoan thanh)\s+(mục\s+|việc\s+|muc\s+|viec\s+)?/i, '').trim();
-    const todoBlocks = st.blocks.filter((b) => b.type === 'todo');
-    for (const blk of todoBlocks) {
+    for (const blk of blocks.filter((b) => b.type === 'todo')) {
       const item = blk.data.items.find((it) => norm(it.text).includes(norm(matchText)) || norm(matchText).includes(norm(it.text)));
       if (item) {
-        return {
-          reply: `Đã đánh dấu hoàn thành "${item.text}".`,
-          actions: [{ type: 'toggle_todo', blockId: blk.id, itemId: item.id, done: true }]
-        };
+        return { reply: `Đã hoàn thành "${item.text}".`, actions: [{ type: 'toggle_todo', blockId: blk.id, itemId: item.id, done: true }] };
       }
     }
     return { reply: `Không tìm thấy mục việc khớp "${matchText}".`, actions: [] };
@@ -216,12 +216,11 @@ function parseOfflineCommand(rawText) {
     const numMatch = rest.match(/(\d+(?:[.,]\d+)?)/);
     const amount = numMatch ? Number(numMatch[1].replace(',', '.')) : 1;
     const nameHint = rest.replace(/(\d+(?:[.,]\d+)?)/, '').replace(/\b(vao|vào|cho|don vi|đơn vị)\b/gi, '').trim();
-    const counterBlk = findBlockByHint(st.blocks, nameHint, 'counter');
+    const counterBlk = findBlockByHint(blocks, nameHint, 'counter');
     if (counterBlk) {
-      const delta = isMinus ? -Math.abs(amount) : Math.abs(amount);
       return {
         reply: `Đã ${isMinus ? 'giảm' : 'tăng'} ${Math.abs(amount)} cho "${counterBlk.title}".`,
-        actions: [{ type: 'adjust_counter', blockId: counterBlk.id, delta }]
+        actions: [{ type: 'adjust_counter', blockId: counterBlk.id, delta: isMinus ? -Math.abs(amount) : Math.abs(amount) }]
       };
     }
   }
@@ -231,15 +230,14 @@ function parseOfflineCommand(rawText) {
   if (urlMatch && /(link|lien ket|url|trang|luu|mo)/.test(n)) {
     const safeUrl = sanitizeUrl(urlMatch[1]);
     if (safeUrl) {
-      const rest = text
+      const label = text
         .replace(urlMatch[1], '')
         .replace(/^(?:(?:tạo|tao|thêm|them|lưu|luu)\s+)?(?:thẻ\s+|the\s+)?(?:liên kết|lien ket|link|url)\s*:?\s*/i, '')
         .trim();
-      const label = rest || '';
-      const existingLinks = st.blocks.find((b) => b.type === 'links');
+      const existingLinks = blocks.find((b) => b.type === 'links');
       if (existingLinks && !/^(tạo|tao)\s+(thẻ|the)/i.test(text)) {
         return {
-          reply: `Đã thêm liên kết vào thẻ "${existingLinks.title}".`,
+          reply: `Đã thêm liên kết vào "${existingLinks.title}".`,
           actions: [{ type: 'add_link', blockId: existingLinks.id, label, url: safeUrl }]
         };
       }
@@ -290,7 +288,7 @@ function parseOfflineCommand(rawText) {
       .replace(/^\s*(?:lúc|luc|vào|vao|[-:,])\s*/i, '')
       .replace(/\s{2,}/g, ' ')
       .trim() || 'Mốc mới';
-    const existingSched = st.blocks.find((b) => b.type === 'schedule');
+    const existingSched = blocks.find((b) => b.type === 'schedule');
     if (existingSched && !/^(tạo|tao)\s+(thẻ|the)/i.test(text)) {
       return {
         reply: `Đã thêm mốc ${timeInfo.time} vào "${existingSched.title}".`,
@@ -312,11 +310,11 @@ function parseOfflineCommand(rawText) {
   // Todo list creation or add item
   if (/(viec can lam|viec|todo|checklist|danh sach|can lam)/.test(n)) {
     const rawBody = text
-      .replace(/^(tạo|tao|thêm|them|lập|lap)\s+(thẻ\s+|the\s+)?(danh sách\s+|danh sach\s+)?(việc cần làm|viec can lam|việc|viec|todo|checklist|cần làm|can lam)\s*:?\s*/i, '')
+      .replace(/^(?:(?:tạo|tao|thêm|them|lập|lap)\s+)?(?:thẻ\s+|the\s+)?(?:danh sách\s+|danh sach\s+)?(?:việc cần làm|viec can lam|việc|viec|todo|checklist|cần làm|can lam)\s*:?\s*/i, '')
       .trim();
 
     if (/^(them|thêm)\s+(viec|việc|muc|mục)\s+/i.test(text) && rawBody && !rawBody.includes(',') && !rawBody.includes(';')) {
-      const existingTodo = st.blocks.find((b) => b.type === 'todo');
+      const existingTodo = blocks.find((b) => b.type === 'todo');
       if (existingTodo) {
         return {
           reply: `Đã thêm "${rawBody}" vào "${existingTodo.title}".`,
@@ -341,7 +339,7 @@ function parseOfflineCommand(rawText) {
   // Note creation
   if (/(ghi chu|note|luu y|viet)/.test(n)) {
     const body = text
-      .replace(/^(tạo|tao|thêm|them|viết|viet|lưu|luu)\s+(thẻ\s+|the\s+)?(ghi chú|ghi chu|note|lưu ý|luu y)\s*:?\s*/i, '')
+      .replace(/^(?:(?:tạo|tao|thêm|them|viết|viet|lưu|luu)\s+)?(?:thẻ\s+|the\s+)?(?:ghi chú|ghi chu|note|lưu ý|luu y)\s*:?\s*/i, '')
       .trim();
     return {
       reply: 'Đã tạo thẻ Ghi chú mới.',
@@ -355,17 +353,15 @@ function parseOfflineCommand(rawText) {
     };
   }
 
-  // Fallback: create a clean Note containing the user's text
-  actions.push({
-    type: 'create_block',
-    blockType: 'note',
-    title: 'Ghi chú nhanh',
-    icon: '§',
-    data: { text }
-  });
   return {
-    reply: 'Đã lưu câu của bạn vào một thẻ Ghi chú nhanh (chế độ cục bộ).',
-    actions
+    reply: 'Đã lưu vào một thẻ Ghi chú nhanh (chế độ cục bộ).',
+    actions: [{
+      type: 'create_block',
+      blockType: 'note',
+      title: 'Ghi chú nhanh',
+      icon: '§',
+      data: { text }
+    }]
   };
 }
 
@@ -377,10 +373,12 @@ function buildMinimalContext(state) {
       note: 'Người dùng bật chế độ riêng tư tối đa; nội dung thẻ hiện có được giữ kín trên thiết bị.'
     };
   }
+  const activeBlocks = getActiveBlocks(state);
   return {
     privacy: 'standard',
     currentTheme: state.theme,
-    blocks: state.blocks.slice(0, 40).map((b) => ({
+    pages: state.pages.slice(0, 20).map((p) => ({ id: p.id, title: p.title })),
+    blocks: activeBlocks.slice(0, 40).map((b) => ({
       id: b.id,
       type: b.type,
       title: b.title,
@@ -400,9 +398,7 @@ function extractJsonObject(rawText) {
   } catch {
     const start = candidate.indexOf('{');
     const end = candidate.lastIndexOf('}');
-    if (start !== -1 && end > start) {
-      return JSON.parse(candidate.slice(start, end + 1));
-    }
+    if (start !== -1 && end > start) return JSON.parse(candidate.slice(start, end + 1));
     throw new Error('Phản hồi AI không phải JSON hợp lệ.');
   }
 }
@@ -427,10 +423,8 @@ async function callRemoteAi(promptText, cfg) {
     throw new Error('Dữ liệu từ Proxy không đúng định dạng.');
   }
 
-  // Session API Key path (only stored in sessionStorage RAM, never localStorage)
   const model = encodeURIComponent(cfg.model || 'gemini-2.5-flash');
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-  const res = await fetch(url, {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -438,22 +432,13 @@ async function callRemoteAi(promptText, cfg) {
     },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemInstruction }] },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: `Ngữ cảnh: ${JSON.stringify(context)}\nLệnh: ${promptText}` }]
-        }
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.2
-      }
+      contents: [{ role: 'user', parts: [{ text: `Ngữ cảnh: ${JSON.stringify(context)}\nLệnh: ${promptText}` }] }],
+      generationConfig: { responseMimeType: 'application/json', temperature: 0.2 }
     })
   });
   if (!res.ok) throw new Error(`Gemini API trả về lỗi HTTP ${res.status}.`);
   const payload = await res.json();
-  const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  return extractJsonObject(text);
+  return extractJsonObject(payload?.candidates?.[0]?.content?.parts?.[0]?.text || '');
 }
 
 function executeValidatedActions(actions) {
@@ -463,10 +448,18 @@ function executeValidatedActions(actions) {
   for (const act of actions.slice(0, 12)) {
     if (!act || typeof act !== 'object') continue;
     switch (act.type) {
+      case 'create_page': {
+        const title = clampStr(act.title, 80, '').trim() || 'Trang mới';
+        addPage(title, clampStr(act.icon, 24, '◇').trim() || '◇');
+        count += 1;
+        break;
+      }
+      case 'select_page': {
+        if (selectPage(act.pageId)) count += 1;
+        break;
+      }
       case 'create_block': {
-        const type = ['note', 'todo', 'schedule', 'counter', 'links'].includes(act.blockType)
-          ? act.blockType
-          : null;
+        const type = ['note', 'todo', 'schedule', 'counter', 'links'].includes(act.blockType) ? act.blockType : null;
         if (!type) break;
         addBlock(type, {
           title: clampStr(act.title, 100, ''),
@@ -479,74 +472,76 @@ function executeValidatedActions(actions) {
       }
       case 'add_todo': {
         const text = clampStr(act.text, 400, '').trim();
-        if (!text) break;
-        const target = getState().blocks.find((b) => b.id === act.blockId && b.type === 'todo');
-        if (!target) break;
-        updateBlock(target.id, (blk) => {
-          blk.data.items.push({ id: uid('td'), text, done: false });
-          return blk;
-        });
-        count += 1;
+        const target = getActiveBlocks().find((b) => b.id === act.blockId && b.type === 'todo');
+        if (text && target) {
+          updateBlock(target.id, (blk) => {
+            blk.data.items.push({ id: uid('td'), text, done: false });
+            return blk;
+          });
+          count += 1;
+        }
         break;
       }
       case 'toggle_todo': {
-        const target = getState().blocks.find((b) => b.id === act.blockId && b.type === 'todo');
-        if (!target) break;
-        updateBlock(target.id, (blk) => {
-          let item = act.itemId ? blk.data.items.find((x) => x.id === act.itemId) : null;
-          if (!item && act.match) {
-            const m = norm(act.match);
-            item = blk.data.items.find((x) => norm(x.text).includes(m));
-          }
-          if (item) item.done = act.done !== undefined ? Boolean(act.done) : !item.done;
-          return blk;
-        });
-        count += 1;
+        const target = getActiveBlocks().find((b) => b.id === act.blockId && b.type === 'todo');
+        if (target) {
+          updateBlock(target.id, (blk) => {
+            let item = act.itemId ? blk.data.items.find((x) => x.id === act.itemId) : null;
+            if (!item && act.match) {
+              const m = norm(act.match);
+              item = blk.data.items.find((x) => norm(x.text).includes(m));
+            }
+            if (item) item.done = act.done !== undefined ? Boolean(act.done) : !item.done;
+            return blk;
+          });
+          count += 1;
+        }
         break;
       }
       case 'add_schedule': {
         const title = clampStr(act.title, 300, '').trim();
-        if (!title) break;
-        const target = getState().blocks.find((b) => b.id === act.blockId && b.type === 'schedule');
-        if (!target) break;
-        updateBlock(target.id, (blk) => {
-          blk.data.items.push({
-            id: uid('sc'),
-            time: sanitizeTime(act.time),
-            title,
-            place: clampStr(act.place, 160, '').trim()
+        const target = getActiveBlocks().find((b) => b.id === act.blockId && b.type === 'schedule');
+        if (title && target) {
+          updateBlock(target.id, (blk) => {
+            blk.data.items.push({
+              id: uid('sc'),
+              time: sanitizeTime(act.time),
+              title,
+              place: clampStr(act.place, 160, '').trim()
+            });
+            blk.data.items.sort((a, b) => a.time.localeCompare(b.time));
+            return blk;
           });
-          blk.data.items.sort((a, b) => a.time.localeCompare(b.time));
-          return blk;
-        });
-        count += 1;
+          count += 1;
+        }
         break;
       }
       case 'adjust_counter': {
-        const target = getState().blocks.find((b) => b.id === act.blockId && b.type === 'counter');
-        if (!target) break;
-        const delta = clampNum(act.delta, 0, -1e6, 1e6);
-        updateBlock(target.id, (blk) => {
-          blk.data.value = clampNum(Number((blk.data.value + delta).toFixed(4)), 0, -1e8, 1e8);
-          return blk;
-        });
-        count += 1;
+        const target = getActiveBlocks().find((b) => b.id === act.blockId && b.type === 'counter');
+        if (target) {
+          const delta = clampNum(act.delta, 0, -1e6, 1e6);
+          updateBlock(target.id, (blk) => {
+            blk.data.value = clampNum(Number((blk.data.value + delta).toFixed(4)), 0, -1e8, 1e8);
+            return blk;
+          });
+          count += 1;
+        }
         break;
       }
       case 'add_link': {
         const safeHref = sanitizeUrl(act.url);
-        if (!safeHref) break;
-        const target = getState().blocks.find((b) => b.id === act.blockId && b.type === 'links');
-        if (!target) break;
-        updateBlock(target.id, (blk) => {
-          blk.data.items.push({
-            id: uid('lk'),
-            label: clampStr(act.label, 140, '').trim(),
-            url: safeHref
+        const target = getActiveBlocks().find((b) => b.id === act.blockId && b.type === 'links');
+        if (safeHref && target) {
+          updateBlock(target.id, (blk) => {
+            blk.data.items.push({
+              id: uid('lk'),
+              label: clampStr(act.label, 140, '').trim(),
+              url: safeHref
+            });
+            return blk;
           });
-          return blk;
-        });
-        count += 1;
+          count += 1;
+        }
         break;
       }
       case 'delete_block': {
@@ -555,14 +550,14 @@ function executeValidatedActions(actions) {
       }
       case 'set_icon': {
         const icon = clampStr(act.icon, 24, '').trim();
-        if (!icon) break;
-        const target = getState().blocks.find((b) => b.id === act.blockId);
-        if (!target) break;
-        updateBlock(target.id, (blk) => {
-          blk.icon = icon;
-          return blk;
-        });
-        count += 1;
+        const target = getActiveBlocks().find((b) => b.id === act.blockId);
+        if (icon && target) {
+          updateBlock(target.id, (blk) => {
+            blk.icon = icon;
+            return blk;
+          });
+          count += 1;
+        }
         break;
       }
       case 'set_theme': {

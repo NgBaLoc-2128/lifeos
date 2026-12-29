@@ -1,4 +1,4 @@
-/* LifeOS Editorial Glyphs & Thin SVG Icons (stroke-width="1.5") */
+/* LifeOS Editorial Glyphs, Thin SVG Icons & Popover Menus */
 import { el, svgEl } from './security.js';
 
 export const EDITORIAL_SYMBOLS = [
@@ -8,7 +8,6 @@ export const EDITORIAL_SYMBOLS = [
   '⌘', '◷', '↝', '⊕'
 ];
 
-// Minimal geometric icon definitions using stroke-width 1.5
 const SVG_DEFS = {
   note: [
     ['path', { d: 'M6 4h9l3 3v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z' }],
@@ -59,7 +58,6 @@ const SVG_DEFS = {
 
 export const SVG_ICON_NAMES = Object.keys(SVG_DEFS);
 
-// UI chrome icons (not part of card icon picker)
 const UI_ICONS = {
   plus: [['path', { d: 'M12 5v14M5 12h14' }]],
   close: [['path', { d: 'M6 6l12 12M18 6 6 18' }]],
@@ -78,11 +76,60 @@ const UI_ICONS = {
     ['rect', { x: '5', y: '10.5', width: '14', height: '9.5', rx: '2.5' }],
     ['path', { d: 'M8.5 10.5V7.8a3.5 3.5 0 1 1 7 0v2.7' }]
   ],
-  send: [
-    ['path', { d: 'M5 12h13M13 6.5l5.5 5.5L13 17.5' }]
+  arrowUp: [
+    ['path', { d: 'M12 19V5.5M6.5 11 12 5.5l5.5 5.5' }]
   ],
   tick: [
     ['path', { d: 'm5.5 12.2 4 4 9-9' }]
+  ],
+  sidebar: [
+    ['rect', { x: '3.5', y: '4.5', width: '17', height: '15', rx: '3' }],
+    ['path', { d: 'M9.5 4.5v15' }]
+  ],
+  more: [
+    ['circle', { cx: '6', cy: '12', r: '1.1', fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: '12', cy: '12', r: '1.1', fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: '18', cy: '12', r: '1.1', fill: 'currentColor', stroke: 'none' }]
+  ],
+  grid: [
+    ['rect', { x: '4', y: '4', width: '6.8', height: '6.8', rx: '1.8' }],
+    ['rect', { x: '13.2', y: '4', width: '6.8', height: '6.8', rx: '1.8' }],
+    ['rect', { x: '4', y: '13.2', width: '6.8', height: '6.8', rx: '1.8' }],
+    ['rect', { x: '13.2', y: '13.2', width: '6.8', height: '6.8', rx: '1.8' }]
+  ],
+  stack: [
+    ['rect', { x: '4', y: '4.5', width: '16', height: '5.5', rx: '1.8' }],
+    ['rect', { x: '4', y: '13', width: '16', height: '6.5', rx: '1.8' }]
+  ],
+  sliders: [
+    ['path', { d: 'M4.5 7h15M4.5 17h15M4.5 12h15' }],
+    ['circle', { cx: '9', cy: '7', r: '1.8', fill: 'var(--lo-card-bg)' }],
+    ['circle', { cx: '15', cy: '12', r: '1.8', fill: 'var(--lo-card-bg)' }],
+    ['circle', { cx: '10', cy: '17', r: '1.8', fill: 'var(--lo-card-bg)' }]
+  ],
+  page: [
+    ['path', { d: 'M7 3.8h7.5L19 8.3V19a1.2 1.2 0 0 1-1.2 1.2H7A1.2 1.2 0 0 1 5.8 19V5A1.2 1.2 0 0 1 7 3.8Z' }],
+    ['path', { d: 'M14 3.8V8.5h4.7' }]
+  ],
+  moveUp: [
+    ['path', { d: 'M12 18V6M7 11l5-5 5 5' }]
+  ],
+  moveDown: [
+    ['path', { d: 'M12 6v12M7 13l5 5 5-5' }]
+  ],
+  resize: [
+    ['path', { d: 'M4.5 12h15M8 8.5 4.5 12 8 15.5M16 8.5l3.5 3.5-3.5 3.5' }]
+  ],
+  rotateCcw: [
+    ['path', { d: 'M6 9H3.5V6.5' }],
+    ['path', { d: 'M4 9.5a8 8 0 1 1 .8 6.5' }]
+  ],
+  checkCircle: [
+    ['circle', { cx: '12', cy: '12', r: '8.5' }],
+    ['path', { d: 'm8.5 12 2.4 2.4L15.6 9.6' }]
+  ],
+  sparkles: [
+    ['path', { d: 'M12 3.5 13.8 9l5.5 1.8-5.5 1.8L12 18l-1.8-5.4L4.7 10.8 10.2 9 12 3.5Z' }]
   ],
   grip: [
     ['circle', { cx: '9', cy: '7', r: '1', fill: 'currentColor', stroke: 'none' }],
@@ -91,22 +138,10 @@ const UI_ICONS = {
     ['circle', { cx: '15', cy: '12', r: '1', fill: 'currentColor', stroke: 'none' }],
     ['circle', { cx: '9', cy: '17', r: '1', fill: 'currentColor', stroke: 'none' }],
     ['circle', { cx: '15', cy: '17', r: '1', fill: 'currentColor', stroke: 'none' }]
-  ],
-  undo: [
-    ['path', { d: 'M8 7H4v4' }],
-    ['path', { d: 'M4.5 11a7.5 7.5 0 1 1 2.2 5.4' }]
-  ],
-  resize: [
-    ['path', { d: 'M4.5 12h15M8 8.5 4.5 12 8 15.5M16 8.5l3.5 3.5-3.5 3.5' }]
-  ],
-  shield: [
-    ['path', { d: 'M12 3.5 5.5 6v5.7c0 4.2 2.8 7.3 6.5 8.8 3.7-1.5 6.5-4.6 6.5-8.8V6L12 3.5Z' }],
-    ['path', { d: 'm9.2 12 1.9 1.9 3.7-3.8' }]
   ]
 };
 
 function buildSvg(primitives) {
-  const children = primitives.map(([tag, attrs]) => svgEl(tag, attrs));
   return svgEl('svg', {
     viewBox: '0 0 24 24',
     fill: 'none',
@@ -115,7 +150,7 @@ function buildSvg(primitives) {
     'stroke-linecap': 'round',
     'stroke-linejoin': 'round',
     'aria-hidden': 'true'
-  }, children);
+  }, primitives.map(([tag, attrs]) => svgEl(tag, attrs)));
 }
 
 export function createUiIcon(name) {
@@ -126,8 +161,7 @@ export function createUiIcon(name) {
 
 export function createIconNode(iconKey) {
   if (typeof iconKey === 'string' && iconKey.startsWith('svg:')) {
-    const key = iconKey.slice(4);
-    const def = SVG_DEFS[key];
+    const def = SVG_DEFS[iconKey.slice(4)];
     if (def) return buildSvg(def);
   }
   const safeGlyph = typeof iconKey === 'string' && iconKey.length > 0 ? iconKey : '◈';
@@ -148,30 +182,30 @@ export function closeActivePopover() {
   }
 }
 
-export function positionPopover(popover, anchorEl) {
+export function positionPopover(popover, anchorEl, align = 'auto') {
   const rect = anchorEl.getBoundingClientRect();
   const popRect = popover.getBoundingClientRect();
   const margin = 12;
 
-  let left = rect.left;
+  let left = align === 'end' ? rect.right - popRect.width : rect.left;
   if (left + popRect.width > window.innerWidth - margin) {
     left = window.innerWidth - popRect.width - margin;
   }
   if (left < margin) left = margin;
 
-  let top = rect.bottom + 8;
+  let top = rect.bottom + 6;
   if (top + popRect.height > window.innerHeight - margin) {
-    top = Math.max(margin, rect.top - popRect.height - 8);
+    top = Math.max(margin, rect.top - popRect.height - 6);
   }
 
   popover.style.left = `${Math.round(left)}px`;
   popover.style.top = `${Math.round(top)}px`;
 }
 
-export function attachPopover(popover, anchorEl) {
+export function attachPopover(popover, anchorEl, align = 'auto') {
   closeActivePopover();
   document.body.appendChild(popover);
-  positionPopover(popover, anchorEl);
+  positionPopover(popover, anchorEl, align);
   activePopover = popover;
 
   const onDocClick = (e) => {
@@ -183,12 +217,10 @@ export function attachPopover(popover, anchorEl) {
     if (e.key === 'Escape') closeActivePopover();
   };
   const onResize = () => {
-    if (activePopover === popover) positionPopover(popover, anchorEl);
+    if (activePopover === popover) positionPopover(popover, anchorEl, align);
   };
 
-  setTimeout(() => {
-    document.addEventListener('pointerdown', onDocClick);
-  }, 0);
+  setTimeout(() => document.addEventListener('pointerdown', onDocClick), 0);
   document.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onResize);
 
@@ -232,7 +264,11 @@ export function openIconPicker(anchorEl, currentKey, onSelect) {
     })
   );
 
-  const popover = el('div', { className: 'lo-popover', role: 'dialog', 'aria-label': 'Chọn icon hoặc kí tự' }, [
+  const popover = el('div', {
+    className: 'lo-popover lo-icon-popover',
+    role: 'dialog',
+    'aria-label': 'Chọn icon hoặc kí tự'
+  }, [
     el('div', { className: 'lo-pop-title', text: 'Kí tự biên tập' }),
     symbolGrid,
     el('div', { className: 'lo-pop-title', text: 'Icon nét mảnh' }),
@@ -240,4 +276,60 @@ export function openIconPicker(anchorEl, currentKey, onSelect) {
   ]);
 
   attachPopover(popover, anchorEl);
+}
+
+/**
+ * macOS / Apple-style floating context menu popover.
+ */
+export function openMenuPopover(anchorEl, items, options = {}) {
+  const { align = 'end', ariaLabel = 'Tùy chọn' } = options;
+  const rows = [];
+
+  for (const item of items) {
+    if (!item) continue;
+    if (item.type === 'separator') {
+      rows.push(el('div', { className: 'lo-menu-sep', role: 'separator' }));
+      continue;
+    }
+    if (item.type === 'label') {
+      rows.push(el('div', { className: 'lo-menu-label', text: item.label }));
+      continue;
+    }
+
+    const leftChildren = [];
+    if (item.icon) {
+      leftChildren.push(el('span', { className: 'lo-menu-icon' }, [
+        item.icon.startsWith('ui:') ? createUiIcon(item.icon.slice(3)) : createIconNode(item.icon)
+      ]));
+    }
+    leftChildren.push(el('span', { className: 'lo-menu-text', text: item.label }));
+
+    const rightNode = item.active
+      ? el('span', { className: 'lo-menu-check', text: '✓', 'aria-hidden': 'true' })
+      : (item.hint ? el('span', { className: 'lo-menu-hint', text: item.hint }) : null);
+
+    rows.push(el('button', {
+      type: 'button',
+      role: 'menuitem',
+      disabled: Boolean(item.disabled),
+      className: `lo-menu-item${item.danger ? ' is-danger' : ''}${item.active ? ' is-active' : ''}`,
+      onClick: () => {
+        if (item.disabled) return;
+        const keepOpen = item.keepOpen === true;
+        if (!keepOpen) closeActivePopover();
+        if (typeof item.onClick === 'function') item.onClick(anchorEl);
+      }
+    }, [
+      el('span', { className: 'lo-menu-left' }, leftChildren),
+      rightNode
+    ]));
+  }
+
+  const menu = el('div', {
+    className: 'lo-popover lo-menu-popover',
+    role: 'menu',
+    'aria-label': ariaLabel
+  }, rows);
+
+  attachPopover(menu, anchorEl, align);
 }

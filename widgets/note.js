@@ -1,33 +1,30 @@
-/* Widget: Note */
+/* Widget: Note — Pure Paper Zero-Chrome */
 import { el } from '../core/security.js';
 import { updateBlock } from '../core/storage.js';
 
 function countWords(text) {
   const trimmed = text.trim();
-  if (!trimmed) return 0;
-  return trimmed.split(/\s+/).length;
+  return trimmed ? trimmed.split(/\s+/).length : 0;
 }
 
 function autoResize(textarea) {
   textarea.style.height = 'auto';
-  textarea.style.height = `${Math.max(108, textarea.scrollHeight)}px`;
+  textarea.style.height = `${Math.max(76, textarea.scrollHeight)}px`;
 }
 
 export function renderNoteWidget(block) {
   const initialText = block.data?.text || '';
-  const wordLabel = el('span', {
-    className: 'tabular',
+  const metaLabel = el('div', {
+    className: 'lo-note-meta',
     text: `${countWords(initialText)} từ`
   });
-  const savedLabel = el('span', { text: 'Lưu cục bộ' });
 
   let saveTimer = null;
-
   const textarea = el('textarea', {
     className: 'lo-note-area',
     placeholder: 'Viết ghi chú...',
     'aria-label': `Nội dung ${block.title}`,
-    rows: 4
+    rows: 3
   });
   textarea.value = initialText;
 
@@ -41,13 +38,11 @@ export function renderNoteWidget(block) {
       },
       { recordUndo: false, render: false }
     );
-    savedLabel.textContent = 'Đã lưu';
   };
 
   textarea.addEventListener('input', () => {
     autoResize(textarea);
-    wordLabel.textContent = `${countWords(textarea.value)} từ`;
-    savedLabel.textContent = 'Đang lưu...';
+    metaLabel.textContent = `${countWords(textarea.value)} từ`;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(commitText, 240);
   });
@@ -64,9 +59,7 @@ export function renderNoteWidget(block) {
 
   return {
     badge: null,
-    body: el('div', { className: 'lo-card-body' }, [
-      textarea,
-      el('div', { className: 'lo-note-foot' }, [wordLabel, savedLabel])
-    ])
+    menuExtras: [],
+    body: el('div', { className: 'lo-card-body' }, [textarea, metaLabel])
   };
 }
