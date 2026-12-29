@@ -1,0 +1,124 @@
+/* LifeOS v2 Motion System — Fluid, Restrained, Tactile */
+
+.lo-sidebar {
+  transition:
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    flex-basis 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lo-sheet {
+  transition: margin 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms ease;
+}
+
+.lo-btn,
+.lo-ghost-btn,
+.lo-seg-btn,
+.lo-sb-item,
+.lo-sb-mini-add,
+.lo-sb-foot-btn,
+.lo-swatch-dot,
+.lo-page-icon-btn,
+.lo-card-icon-btn,
+.lo-card-more,
+.lo-check,
+.lo-counter-btn,
+.lo-ghost-add-row,
+.lo-empty-row,
+.lo-ai-send,
+.lo-menu-item,
+.lo-icon-choice,
+.lo-palette-item {
+  transition:
+    transform 130ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease,
+    filter 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.lo-btn:active,
+.lo-ghost-btn:active,
+.lo-seg-btn:active,
+.lo-swatch-dot:active,
+.lo-page-icon-btn:active,
+.lo-card-icon-btn:active,
+.lo-card-more:active,
+.lo-check:active,
+.lo-counter-btn:active,
+.lo-ai-send:active,
+.lo-icon-choice:active {
+  transform: scale(0.95);
+}
+
+.lo-card {
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    opacity 160ms ease,
+    box-shadow 160ms ease;
+  animation: lo-card-in 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lo-card.is-dragging {
+  opacity: 0.42;
+  transform: scale(0.985);
+}
+
+.lo-card.is-drop-target {
+  border-color: var(--lo-accent);
+  box-shadow: 0 0 0 2px var(--lo-accent-soft), var(--lo-card-shadow);
+}
+
+.lo-popover {
+  animation: lo-pop-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: top right;
+}
+
+.lo-modal-backdrop { animation: lo-fade-in 150ms ease; }
+.lo-modal { animation: lo-modal-in 190ms cubic-bezier(0.22, 1, 0.36, 1); }
+.lo-toast { animation: lo-toast-in 190ms cubic-bezier(0.22, 1, 0.36, 1); }
+.lo-ai-reply { animation: lo-reply-in 170ms cubic-bezier(0.22, 1, 0.36, 1); }
+
+@keyframes lo-card-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes lo-pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes lo-modal-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes lo-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes lo-toast-in {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes lo-reply-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

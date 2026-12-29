@@ -1,0 +1,1159 @@
+/* LifeOS v2 App Shell — Craft × Things 3 × Apple UI */
+import {
+  clearNode,
+  decryptBackupData,
+  el,
+  encryptBackupData,
+  sanitizeWorkspaceState,
+  wipeDeviceData
+} from './security.js';
+import {
+  closeActivePopover,
+  createIconNode,
+  createUiIcon,
+  openIconPicker,
+  openMenuPopover
+} from './icons.js';
+import {
+  THEMES,
+  addBlock,
+  addPage,
+  canUndo,
+  getActiveBlocks,
+  getActiveFilter,
+  getActivePage,
+  getState,
+  removeBlock,
+  removePage,
+  replaceWorkspace,
+  resetWorkspaceEmpty,
+  resolveEffectiveTheme,
+  selectPage,
+  setActiveFilter,
+  setLayoutMode,
+  setTheme,
+  subscribe,
+  toggleSidebar,
+  undo,
+  updatePageMeta,
+  updateSettings
+} from './storage.js';
+import { WIDGET_META, createCardElement } from '../widgets/registry.js';
+import {
+  clearAiConfig,
+  getAiConfig,
+  getAiModeLabel,
+  runAgentCommand,
+  saveAiConfig
+} from '../ai/gemini-agent.js';
+
+const rootEl = document.getElementById('app');
+const overlayRoot = document.getElementById('overlay-root');
+const toastRoot = document.getElementById('toast-root');
+
+let clockTimer = null;
+let aiReplyTimer = null;
+let currentReply = null;
+let isLocked = false;
+let mobileDrawerOpen = false;
+let shellBuilt = false;
+
+// Stable DOM references to avoid losing focus while typing
+let shellEl = null;
+let sbPagesHost = null;
+let sbLensHost = null;
+let sbSwatchHost = null;
+let crumbTitleNode = null;
+let layoutGridBtn = null;
+let layoutStackBtn = null;
+let scrollHost = null;
+let pageHost = null;
+let heroDateNode = null;
+let aiModeNode = null;
+let aiReplyHost = null;
+let aiInputEl = null;
+let aiSendBtn = null;
+let privacyOverlay = null;
+
+const LENS_ITEMS = [
+  { key: 'all', label: 'Tất cả khối', glyph: '◈' },
+  { key: 'note', label: 'Ghi chú', glyph: '§' },
+  { key: 'todo', label: 'Việc cần làm', glyph: '○' },
+  { key: 'schedule', label: 'Mốc giờ', glyph: '◷' },
+  { key: 'counter', label: 'Bộ đếm', glyph: '№' },
+  { key: 'links', label: 'Liên kết', glyph: '⌁' }
+];
+
+function isMobileViewport() {
+  return window.innerWidth <= 860;
+}
+
+function formatVietnameseDateClock(date = new Date()) {
+  const days = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mi = String(date.getMinutes()).padStart(2, '0');
+  return `${days[date.getDay()]}, ${dd}/${mm} · ${hh}:${mi}`;
+}
+
+function applyThemeToDocument(st) {
+  const effective = resolveEffectiveTheme(st);
+  document.documentElement.setAttribute('data-theme', effective);
+  const themeObj = THEMES.find((t) => t.id === effective) || THEMES[0];
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', themeObj.canvas);
+}
+
+function showToast(message, actionLabel = null, onAction = null, duration = 5000) {
+  clearNode(toastRoot);
+  const children = [el('span', { text: message })];
+  if (actionLabel && typeof onAction === 'function') {
+    children.push(
+      el('button', {
+        type: 'button',
+        className: 'lo-toast-action',
+        text: actionLabel,
+        onClick: () => {
+          onAction();
+          clearNode(toastRoot);
+        }
+      })
+    );
+  }
+  const toast = el('div', { className: 'lo-toast', role: 'status' }, children);
+  toastRoot.appendChild(toast);
+  setTimeout(() => {
+    if (toastRoot.contains(toast)) toast.remove();
+  }, duration);
+}
+
+function handleDeleteBlock(blockId) {
+  const removed = removeBlock(blockId);
+  if (removed) showToast(`Đã xóa "${removed.title}"`, 'Hoàn tác', () => undo());
+}
+
+function handleDeletePage(pageId) {
+  const st = getState();
+  if (st.pages.length <= 1) {
+    showToast('Cần giữ lại ít nhất 1 trang không gian.');
+    return;
+  }
+  const removed = removePage(pageId);
+  if (removed) showToast(`Đã xóa trang "${removed.title}"`, 'Hoàn tác', () => undo());
+}
+
+function syncSidebarClasses(st) {
+  if (!shellEl) return;
+  shellEl.classList.toggle('is-sidebar-collapsed', Boolean(st.sidebarCollapsed));
+  shellEl.classList.toggle('is-mobile-drawer-open', mobileDrawerOpen);
+}
+
+function handleToggleSidebar() {
+  if (isMobileViewport()) {
+    mobileDrawerOpen = !mobileDrawerOpen;
+    syncSidebarClasses(getState());
+  } else {
+    toggleSidebar();
+    syncSidebarClasses(getState());
+  }
+}
+
+function closeMobileDrawer() {
+  if (mobileDrawerOpen) {
+    mobileDrawerOpen = false;
+    syncSidebarClasses(getState());
+  }
+}
+
+function renderAiReply() {
+  if (!aiReplyHost) return;
+  clearNode(aiReplyHost);
+  if (!currentReply) return;
+  aiReplyHost.appendChild(
+    el('div', { className: 'lo-ai-reply', role: 'status' }, [
+      el('div', { className: 'lo-ai-reply-text' }, [
+        el('span', { className: 'lo-ai-reply-glyph', text: '✦', 'aria-hidden': 'true' }),
+        el('span', { text: currentReply })
+      ]),
+      el('button', {
+        type: 'button',
+        className: 'lo-ghost-btn lo-ghost-icon',
+        style: { width: '24px', height: '24px' },
+        'aria-label': 'Đóng phản hồi',
+        onClick: () => {
+          currentReply = null;
+          renderAiReply();
+        }
+      }, [createUiIcon('close')])
+    ])
+  );
+}
+
+function setAiReply(msg) {
+  currentReply = msg;
+  renderAiReply();
+  if (aiReplyTimer) clearTimeout(aiReplyTimer);
+  if (msg) {
+    aiReplyTimer = setTimeout(() => {
+      currentReply = null;
+      renderAiReply();
+    }, 6000);
+  }
+}
+
+function closeModal() {
+  clearNode(overlayRoot);
+}
+
+function openModalShell(title, bodyContent) {
+  closeActivePopover();
+  clearNode(overlayRoot);
+  const backdrop = el('div', {
+    className: 'lo-modal-backdrop',
+    onClick: (e) => {
+      if (e.target === backdrop) closeModal();
+    }
+  }, [
+    el('div', { className: 'lo-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, [
+      el('header', { className: 'lo-modal-head' }, [
+        el('h2', { className: 'lo-modal-title', text: title }),
+        el('button', {
+          type: 'button',
+          className: 'lo-ghost-btn lo-ghost-icon',
+          'aria-label': 'Đóng',
+          onClick: closeModal
+        }, [createUiIcon('close')])
+      ]),
+      el('div', { className: 'lo-modal-body' }, Array.isArray(bodyContent) ? bodyContent : [bodyContent])
+    ])
+  ]);
+  overlayRoot.appendChild(backdrop);
+}
+
+function openAddBlockMenu(anchorEl) {
+  openMenuPopover(
+    anchorEl,
+    [
+      { type: 'label', label: 'Thêm khối vào trang' },
+      ...WIDGET_META.map((m) => ({
+        label: m.name,
+        icon: m.glyph,
+        onClick: () => addBlock(m.type)
+      }))
+    ],
+    { align: 'end', ariaLabel: 'Thêm khối mới' }
+  );
+}
+
+function openCommandPalette() {
+  closeActivePopover();
+  clearNode(overlayRoot);
+
+  const st = getState();
+  const blocks = getActiveBlocks(st);
+  const baseCommands = [
+    ...WIDGET_META.map((m) => ({
+      glyph: m.glyph,
+      label: `Thêm ${m.name}`,
+      group: 'Tạo khối',
+      run: () => addBlock(m.type)
+    })),
+    {
+      glyph: '◇',
+      label: 'Tạo trang không gian mới',
+      group: 'Trang',
+      run: () => addPage('Trang mới', '◇')
+    },
+    ...st.pages.map((p) => ({
+      glyph: p.icon && !p.icon.startsWith('svg:') ? p.icon : '◇',
+      label: `Mở trang: ${p.title}`,
+      group: 'Trang',
+      run: () => {
+        selectPage(p.id);
+        closeMobileDrawer();
+      }
+    })),
+    ...THEMES.map((t) => ({
+      glyph: '◈',
+      label: `Bảng màu: ${t.name}`,
+      group: 'Giao diện',
+      run: () => setTheme(t.id)
+    })),
+    ...blocks.map((b) => ({
+      glyph: b.icon && !b.icon.startsWith('svg:') ? b.icon : '◇',
+      label: `Đi tới: ${b.title}`,
+      group: 'Khối hiện có',
+      run: () => {
+        const card = pageHost?.querySelector(`[data-block-id="${b.id}"]`);
+        if (card) {
+          card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const inp = card.querySelector('textarea, input.lo-card-title');
+          if (inp) inp.focus();
+        }
+      }
+    })),
+    {
+      glyph: '◧',
+      label: 'Đóng / Mở thanh bên (Ctrl+\\)',
+      group: 'Bố cục',
+      run: handleToggleSidebar
+    },
+    {
+      glyph: '↶',
+      label: 'Hoàn tác thao tác gần nhất',
+      group: 'Hệ thống',
+      run: () => {
+        if (!undo()) showToast('Không có thao tác nào để hoàn tác.');
+      }
+    },
+    {
+      glyph: '⌘',
+      label: 'Che màn hình riêng tư (Alt+L)',
+      group: 'Bảo mật',
+      run: () => togglePrivacyLock(true)
+    },
+    {
+      glyph: '⚙',
+      label: 'Mở Cài đặt & Bảo mật',
+      group: 'Hệ thống',
+      run: openSettingsModal
+    }
+  ];
+
+  const searchInput = el('input', {
+    type: 'text',
+    className: 'lo-palette-input',
+    placeholder: 'Tìm lệnh, tạo khối, chuyển trang hoặc đổi màu...',
+    'aria-label': 'Tìm lệnh nhanh'
+  });
+
+  const listEl = el('div', { className: 'lo-palette-list' });
+  let selectedIdx = 0;
+  let filtered = baseCommands;
+
+  const renderList = () => {
+    clearNode(listEl);
+    const q = searchInput.value.trim().toLowerCase();
+    filtered = q
+      ? baseCommands.filter((c) => `${c.label} ${c.group}`.toLowerCase().includes(q))
+      : baseCommands;
+    if (selectedIdx >= filtered.length) selectedIdx = 0;
+    if (filtered.length === 0) {
+      listEl.appendChild(el('div', { className: 'lo-subtle-empty', style: { padding: '14px' }, text: 'Không tìm thấy lệnh phù hợp.' }));
+      return;
+    }
+    filtered.forEach((cmd, idx) => {
+      listEl.appendChild(
+        el('button', {
+          type: 'button',
+          className: `lo-palette-item${idx === selectedIdx ? ' is-selected' : ''}`,
+          onClick: () => {
+            closeModal();
+            cmd.run();
+          }
+        }, [
+          el('span', { className: 'lo-palette-left' }, [
+            el('span', { className: 'lo-palette-icon', text: cmd.glyph, 'aria-hidden': 'true' }),
+            el('span', { text: cmd.label })
+          ]),
+          el('span', { className: 'lo-palette-group', text: cmd.group })
+        ])
+      );
+    });
+  };
+
+  searchInput.addEventListener('input', () => {
+    selectedIdx = 0;
+    renderList();
+  });
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' && filtered.length > 0) {
+      e.preventDefault();
+      selectedIdx = (selectedIdx + 1) % filtered.length;
+      renderList();
+    } else if (e.key === 'ArrowUp' && filtered.length > 0) {
+      e.preventDefault();
+      selectedIdx = (selectedIdx - 1 + filtered.length) % filtered.length;
+      renderList();
+    } else if (e.key === 'Enter' && filtered[selectedIdx]) {
+      e.preventDefault();
+      const chosen = filtered[selectedIdx];
+      closeModal();
+      chosen.run();
+    }
+  });
+
+  const backdrop = el('div', {
+    className: 'lo-modal-backdrop',
+    onClick: (e) => {
+      if (e.target === backdrop) closeModal();
+    }
+  }, [
+    el('div', { className: 'lo-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Bảng lệnh nhanh' }, [
+      el('div', { className: 'lo-palette-search' }, [
+        createUiIcon('search'),
+        searchInput,
+        el('span', { className: 'lo-kbd', text: 'Esc' })
+      ]),
+      listEl
+    ])
+  ]);
+
+  overlayRoot.appendChild(backdrop);
+  renderList();
+  requestAnimationFrame(() => searchInput.focus());
+}
+
+function triggerDownloadJson(obj, filename) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function openSettingsModal() {
+  const st = getState();
+  const aiCfg = getAiConfig();
+
+  const autoNightToggle = el('button', {
+    type: 'button',
+    className: `lo-toggle${st.autoNight ? ' is-on' : ''}`,
+    role: 'switch',
+    'aria-checked': st.autoNight ? 'true' : 'false',
+    'aria-label': 'Tự chuyển giao diện tối ban đêm',
+    onClick: () => {
+      const next = !getState().autoNight;
+      updateSettings({ autoNight: next });
+      autoNightToggle.classList.toggle('is-on', next);
+      autoNightToggle.setAttribute('aria-checked', next ? 'true' : 'false');
+    }
+  });
+
+  const nightSelect = el('select', {
+    className: 'lo-input',
+    'aria-label': 'Bảng màu ban đêm',
+    onChange: () => updateSettings({ nightTheme: nightSelect.value })
+  }, [
+    el('option', { value: 'warm-wood', text: 'Đêm gỗ ấm', selected: st.nightTheme === 'warm-wood' }),
+    el('option', { value: 'quiet-stone', text: 'Xám đá tĩnh', selected: st.nightTheme === 'quiet-stone' })
+  ]);
+
+  const strictToggle = el('button', {
+    type: 'button',
+    className: `lo-toggle${st.aiPrivacyStrict ? ' is-on' : ''}`,
+    role: 'switch',
+    'aria-checked': st.aiPrivacyStrict ? 'true' : 'false',
+    'aria-label': 'Chế độ riêng tư tối đa cho Gemini con',
+    onClick: () => {
+      const next = !getState().aiPrivacyStrict;
+      updateSettings({ aiPrivacyStrict: next }, { render: false });
+      strictToggle.classList.toggle('is-on', next);
+      strictToggle.setAttribute('aria-checked', next ? 'true' : 'false');
+    }
+  });
+
+  const proxyInput = el('input', {
+    type: 'url',
+    className: 'lo-input',
+    placeholder: 'https://your-proxy.example/gemini',
+    value: aiCfg.proxyUrl,
+    autocomplete: 'off'
+  });
+
+  const keyInput = el('input', {
+    type: 'password',
+    className: 'lo-input',
+    placeholder: 'Chỉ giữ trong RAM phiên này (tùy chọn)',
+    value: aiCfg.sessionKey,
+    autocomplete: 'off'
+  });
+
+  const aiStatusNote = el('div', { className: 'lo-section-desc', text: `Chế độ hiện tại: ${getAiModeLabel()}.` });
+
+  const backupPassInput = el('input', {
+    type: 'password',
+    className: 'lo-input',
+    placeholder: 'Mật khẩu mã hóa (tối thiểu 4 ký tự)',
+    autocomplete: 'new-password'
+  });
+  const backupStatus = el('div', { className: 'lo-section-desc' });
+
+  const fileInput = el('input', {
+    type: 'file',
+    accept: '.json,application/json',
+    hidden: true,
+    onChange: async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      fileInput.value = '';
+      try {
+        const parsed = JSON.parse(await file.text());
+        let dataToImport = parsed;
+        if (parsed && parsed.format === 'lifeos-backup-encrypted') {
+          if (!backupPassInput.value) {
+            backupStatus.style.color = 'var(--lo-danger)';
+            backupStatus.textContent = 'Nhập mật khẩu vào ô trên trước khi mở tệp sao lưu đã mã hóa.';
+            return;
+          }
+          dataToImport = await decryptBackupData(parsed, backupPassInput.value);
+        }
+        replaceWorkspace(sanitizeWorkspaceState(dataToImport));
+        backupStatus.style.color = 'var(--lo-accent)';
+        backupStatus.textContent = 'Đã nhập dữ liệu an toàn.';
+        showToast('Đã khôi phục dữ liệu từ tệp sao lưu.');
+      } catch (err) {
+        backupStatus.style.color = 'var(--lo-danger)';
+        backupStatus.textContent = err.message || 'Không thể đọc tệp JSON này.';
+      }
+    }
+  });
+
+  const dangerConfirmWrap = el('div', { className: 'lo-btn-row', hidden: true });
+  const wipeInitBtn = el('button', {
+    type: 'button',
+    className: 'lo-btn lo-btn-danger',
+    text: 'Xóa sạch dữ liệu thiết bị',
+    onClick: () => {
+      wipeInitBtn.hidden = true;
+      dangerConfirmWrap.hidden = false;
+    }
+  });
+  dangerConfirmWrap.appendChild(el('button', {
+    type: 'button',
+    className: 'lo-btn lo-btn-danger',
+    text: 'Xác nhận xóa vĩnh viễn',
+    onClick: async () => {
+      clearAiConfig();
+      await wipeDeviceData();
+      resetWorkspaceEmpty();
+      if (aiModeNode) aiModeNode.textContent = getAiModeLabel();
+      closeModal();
+      showToast('Đã xóa sạch toàn bộ dữ liệu trên thiết bị này.');
+    }
+  }));
+  dangerConfirmWrap.appendChild(el('button', {
+    type: 'button',
+    className: 'lo-btn lo-btn-soft',
+    text: 'Hủy',
+    onClick: () => {
+      dangerConfirmWrap.hidden = true;
+      wipeInitBtn.hidden = false;
+    }
+  }));
+
+  openModalShell('Cài đặt & Bảo mật', [
+    el('section', { className: 'lo-section' }, [
+      el('div', { className: 'lo-section-title', text: 'Giao diện & Nhịp ngày đêm' }),
+      el('div', { className: 'lo-field-row' }, [
+        el('div', null, [
+          el('div', { className: 'lo-label', text: 'Tự chuyển sang giao diện tối (19:00–06:00)' }),
+          el('div', { className: 'lo-section-desc', text: 'Đổi sắc độ dịu mắt vào buổi tối theo giờ máy.' })
+        ]),
+        autoNightToggle
+      ]),
+      el('div', { className: 'lo-field-stack' }, [
+        el('label', { className: 'lo-label', text: 'Bảng màu buổi tối' }),
+        nightSelect
+      ])
+    ]),
+    el('section', { className: 'lo-section' }, [
+      el('div', { className: 'lo-section-title', text: 'Trợ lý "Gemini con" & Quyền riêng tư' }),
+      el('div', { className: 'lo-security-note', text: 'Mặc định chạy cục bộ 100% (không gửi dữ liệu ra mạng). Khóa phiên chỉ lưu trong RAM tab hiện tại và tự xóa khi đóng trình duyệt.' }),
+      el('div', { className: 'lo-field-row' }, [
+        el('div', null, [
+          el('div', { className: 'lo-label', text: 'Chế độ riêng tư tối đa' }),
+          el('div', { className: 'lo-section-desc', text: 'Không đính kèm nội dung các thẻ đang có khi gọi AI.' })
+        ]),
+        strictToggle
+      ]),
+      el('div', { className: 'lo-field-stack' }, [el('label', { className: 'lo-label', text: 'Proxy URL (Khuyến nghị — không lộ API key)' }), proxyInput]),
+      el('div', { className: 'lo-field-stack' }, [el('label', { className: 'lo-label', text: 'Hoặc API key tạm thời (chỉ sessionStorage)' }), keyInput]),
+      el('div', { className: 'lo-btn-row' }, [
+        el('button', {
+          type: 'button',
+          className: 'lo-btn lo-btn-primary',
+          text: 'Lưu cấu hình phiên',
+          onClick: () => {
+            try {
+              saveAiConfig({ proxyUrl: proxyInput.value, sessionKey: keyInput.value });
+              const label = getAiModeLabel();
+              aiStatusNote.style.color = 'var(--lo-accent)';
+              aiStatusNote.textContent = `Đã lưu cho phiên hiện tại: ${label}.`;
+              if (aiModeNode) aiModeNode.textContent = label;
+            } catch (err) {
+              aiStatusNote.style.color = 'var(--lo-danger)';
+              aiStatusNote.textContent = err.message;
+            }
+          }
+        }),
+        el('button', {
+          type: 'button',
+          className: 'lo-btn lo-btn-soft',
+          text: 'Xóa khóa phiên',
+          onClick: () => {
+            clearAiConfig();
+            proxyInput.value = '';
+            keyInput.value = '';
+            aiStatusNote.style.color = '';
+            aiStatusNote.textContent = 'Đã xóa cấu hình phiên. Đang ở chế độ Cục bộ.';
+            if (aiModeNode) aiModeNode.textContent = getAiModeLabel();
+          }
+        })
+      ]),
+      aiStatusNote
+    ]),
+    el('section', { className: 'lo-section' }, [
+      el('div', { className: 'lo-section-title', text: 'Sao lưu & Khôi phục an toàn' }),
+      el('div', { className: 'lo-section-desc', text: 'Tệp sao lưu mã hóa dùng AES-GCM 256-bit (PBKDF2 210.000 vòng) trực tiếp trên trình duyệt.' }),
+      el('div', { className: 'lo-field-stack' }, [el('label', { className: 'lo-label', text: 'Mật khẩu mã hóa / giải mã tệp' }), backupPassInput]),
+      el('div', { className: 'lo-btn-row' }, [
+        el('button', {
+          type: 'button',
+          className: 'lo-btn lo-btn-soft',
+          text: 'Xuất JSON mã hóa',
+          onClick: async () => {
+            try {
+              const env = await encryptBackupData(getState(), backupPassInput.value);
+              triggerDownloadJson(env, `lifeos-encrypted-${new Date().toISOString().slice(0, 10)}.json`);
+              backupStatus.style.color = 'var(--lo-accent)';
+              backupStatus.textContent = 'Đã tải tệp sao lưu mã hóa AES-GCM.';
+            } catch (err) {
+              backupStatus.style.color = 'var(--lo-danger)';
+              backupStatus.textContent = err.message;
+            }
+          }
+        }),
+        el('button', {
+          type: 'button',
+          className: 'lo-btn lo-btn-soft',
+          text: 'Xuất JSON thường',
+          onClick: () => {
+            triggerDownloadJson(getState(), `lifeos-backup-${new Date().toISOString().slice(0, 10)}.json`);
+            backupStatus.style.color = 'var(--lo-ink-secondary)';
+            backupStatus.textContent = 'Đã tải tệp JSON thường (hãy bảo quản riêng tư).';
+          }
+        }),
+        el('button', {
+          type: 'button',
+          className: 'lo-btn lo-btn-soft',
+          text: 'Nhập tệp JSON',
+          onClick: () => fileInput.click()
+        }),
+        fileInput
+      ]),
+      backupStatus
+    ]),
+    el('section', { className: 'lo-section' }, [
+      el('div', { className: 'lo-section-title', text: 'Đăng xuất thiết bị lạ' }),
+      el('div', { className: 'lo-section-desc', text: 'Xóa sạch mọi trang, thẻ, cấu hình phiên, cache cục bộ và đưa web về khung trống ban đầu.' }),
+      el('div', { className: 'lo-btn-row' }, [wipeInitBtn, dangerConfirmWrap])
+    ])
+  ]);
+}
+
+function togglePrivacyLock(forceState) {
+  isLocked = typeof forceState === 'boolean' ? forceState : !isLocked;
+  if (isLocked) {
+    closeActivePopover();
+    closeModal();
+    if (!privacyOverlay) {
+      privacyOverlay = el('div', { className: 'lo-privacy-shield', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Màn hình riêng tư' }, [
+        el('div', { className: 'lo-privacy-glyph', text: '◇', 'aria-hidden': 'true' }),
+        el('div', { className: 'lo-privacy-title', text: 'Không gian đang được che tạm' }),
+        el('div', { className: 'lo-privacy-sub', text: 'Dữ liệu cá nhân của bạn được ẩn khi rời bàn. Nhấn mở lại hoặc phím Alt+L.' }),
+        el('button', {
+          type: 'button',
+          className: 'lo-btn lo-btn-primary',
+          text: 'Mở lại không gian',
+          onClick: () => togglePrivacyLock(false)
+        })
+      ]);
+      document.body.appendChild(privacyOverlay);
+    }
+    privacyOverlay.hidden = false;
+  } else if (privacyOverlay) {
+    privacyOverlay.hidden = true;
+  }
+}
+
+function renderSidebar(st) {
+  const activePage = getActivePage(st);
+  const activeFilter = getActiveFilter();
+  const blocks = activePage?.blocks || [];
+
+  // Pages list
+  clearNode(sbPagesHost);
+  for (const p of st.pages) {
+    const isActive = p.id === activePage.id;
+    const moreBtn = el('button', {
+      type: 'button',
+      className: 'lo-sb-row-more',
+      title: 'Tùy chọn trang',
+      'aria-label': `Tùy chọn cho trang ${p.title}`,
+      onClick: (e) => {
+        e.stopPropagation();
+        openMenuPopover(moreBtn, [
+          {
+            label: 'Đổi biểu tượng...',
+            icon: p.icon || '◇',
+            onClick: () => openIconPicker(moreBtn, p.icon, (k) => updatePageMeta(p.id, { icon: k }))
+          },
+          {
+            label: 'Xóa trang',
+            icon: 'ui:trash',
+            danger: true,
+            disabled: st.pages.length <= 1,
+            onClick: () => handleDeletePage(p.id)
+          }
+        ], { align: 'auto' });
+      }
+    }, [createUiIcon('more')]);
+
+    const wrap = el('div', { className: `lo-sb-page-wrap${isActive ? ' is-active' : ''}` }, [
+      el('button', {
+        type: 'button',
+        className: 'lo-sb-item lo-sb-page-btn',
+        onClick: () => {
+          selectPage(p.id);
+          closeMobileDrawer();
+        }
+      }, [
+        el('span', { className: 'lo-sb-icon' }, [createIconNode(p.icon)]),
+        el('span', { className: 'lo-sb-text', text: p.title }),
+        p.blocks.length > 0 ? el('span', { className: 'lo-sb-count', text: String(p.blocks.length) }) : null
+      ]),
+      moreBtn
+    ]);
+    sbPagesHost.appendChild(wrap);
+  }
+
+  // Lens filters scoped to active page
+  clearNode(sbLensHost);
+  for (const lens of LENS_ITEMS) {
+    const count = lens.key === 'all'
+      ? blocks.length
+      : blocks.filter((b) => b.type === lens.key).length;
+
+    sbLensHost.appendChild(
+      el('button', {
+        type: 'button',
+        className: `lo-sb-item${activeFilter === lens.key ? ' is-active' : ''}`,
+        onClick: () => {
+          setActiveFilter(lens.key);
+          closeMobileDrawer();
+        }
+      }, [
+        el('span', { className: 'lo-sb-icon', text: lens.glyph, 'aria-hidden': 'true' }),
+        el('span', { className: 'lo-sb-text', text: lens.label }),
+        el('span', { className: 'lo-sb-count', text: String(count) })
+      ])
+    );
+  }
+
+  // 4 Palette quick dots
+  const effective = resolveEffectiveTheme(st);
+  clearNode(sbSwatchHost);
+  for (const t of THEMES) {
+    const dot = el('button', {
+      type: 'button',
+      className: `lo-swatch-dot${effective === t.id ? ' is-active' : ''}`,
+      title: t.name,
+      'aria-label': `Đổi sang bảng màu ${t.name}`,
+      'aria-pressed': effective === t.id ? 'true' : 'false',
+      style: {
+        background: `linear-gradient(135deg, ${t.bg} 50%, ${t.accent} 50%)`
+      },
+      onClick: () => setTheme(t.id)
+    });
+    sbSwatchHost.appendChild(dot);
+  }
+}
+
+function buildAppShell() {
+  const st = getState();
+
+  sbPagesHost = el('div', { className: 'lo-sb-group' });
+  sbLensHost = el('div', { className: 'lo-sb-group' });
+  sbSwatchHost = el('div', { className: 'lo-swatch-dots' });
+
+  const sidebar = el('aside', { className: 'lo-sidebar', 'aria-label': 'Thanh điều hướng không gian' }, [
+    el('div', { className: 'lo-sb-brand' }, [
+      el('div', { className: 'lo-sb-mark' }, [
+        el('span', { className: 'lo-sb-diamond', text: '◈', 'aria-hidden': 'true' }),
+        el('span', { text: 'LifeOS' })
+      ]),
+      el('button', {
+        type: 'button',
+        className: 'lo-ghost-btn lo-ghost-icon lo-sb-close-mobile',
+        'aria-label': 'Đóng thanh bên',
+        onClick: closeMobileDrawer
+      }, [createUiIcon('close')])
+    ]),
+    el('div', { className: 'lo-sb-scroll' }, [
+      el('div', null, [
+        el('div', { className: 'lo-sb-head' }, [
+          el('span', { className: 'lo-sb-label', text: 'Không gian' }),
+          el('button', {
+            type: 'button',
+            className: 'lo-sb-mini-add',
+            title: 'Tạo trang mới',
+            'aria-label': 'Tạo trang mới',
+            onClick: () => {
+              addPage('Trang mới', '◇');
+              closeMobileDrawer();
+            }
+          }, [createUiIcon('plus')])
+        ]),
+        sbPagesHost
+      ]),
+      el('div', null, [
+        el('div', { className: 'lo-sb-head' }, [
+          el('span', { className: 'lo-sb-label', text: 'Góc nhìn' })
+        ]),
+        sbLensHost
+      ])
+    ]),
+    el('div', { className: 'lo-sb-foot' }, [
+      el('div', { className: 'lo-swatch-bar' }, [
+        el('span', { className: 'lo-swatch-title', text: 'Bảng màu' }),
+        sbSwatchHost
+      ]),
+      el('div', { className: 'lo-sb-foot-actions' }, [
+        el('button', {
+          type: 'button',
+          className: 'lo-sb-foot-btn',
+          title: 'Che màn hình riêng tư (Alt+L)',
+          onClick: () => {
+            closeMobileDrawer();
+            togglePrivacyLock(true);
+          }
+        }, [createUiIcon('lock'), el('span', { text: 'Che tạm' })]),
+        el('button', {
+          type: 'button',
+          className: 'lo-sb-foot-btn',
+          title: 'Cài đặt & Bảo mật',
+          onClick: () => {
+            closeMobileDrawer();
+            openSettingsModal();
+          }
+        }, [createUiIcon('settings'), el('span', { text: 'Cài đặt' })])
+      ])
+    ])
+  ]);
+
+  const backdrop = el('div', { className: 'lo-sidebar-backdrop', onClick: closeMobileDrawer });
+
+  crumbTitleNode = el('span', { className: 'lo-crumb-cur' });
+  layoutGridBtn = el('button', {
+    type: 'button',
+    className: 'lo-seg-btn',
+    title: 'Dạng lưới Bento',
+    'aria-label': 'Chế độ lưới Bento',
+    onClick: () => setLayoutMode('grid')
+  }, [createUiIcon('grid')]);
+  layoutStackBtn = el('button', {
+    type: 'button',
+    className: 'lo-seg-btn',
+    title: 'Dạng trang dọc',
+    'aria-label': 'Chế độ trang dọc',
+    onClick: () => setLayoutMode('stack')
+  }, [createUiIcon('stack')]);
+
+  const addBlockBtn = el('button', {
+    type: 'button',
+    className: 'lo-ghost-btn lo-ghost-add',
+    onClick: () => openAddBlockMenu(addBlockBtn)
+  }, [createUiIcon('plus'), el('span', { text: 'Thêm khối' })]);
+
+  const topbar = el('header', { className: 'lo-topbar' }, [
+    el('div', { className: 'lo-topbar-left' }, [
+      el('button', {
+        type: 'button',
+        className: 'lo-ghost-btn lo-ghost-icon',
+        title: 'Đóng / Mở thanh bên (Ctrl+\\)',
+        'aria-label': 'Đóng hoặc mở thanh bên',
+        onClick: handleToggleSidebar
+      }, [createUiIcon('sidebar')]),
+      el('div', { className: 'lo-crumb' }, [
+        el('span', { className: 'lo-crumb-root', text: 'Không gian' }),
+        el('span', { className: 'lo-crumb-sep', text: '/', 'aria-hidden': 'true' }),
+        crumbTitleNode
+      ])
+    ]),
+    el('nav', { className: 'lo-topbar-right', 'aria-label': 'Công cụ trang' }, [
+      el('div', { className: 'lo-seg lo-hide-sm', role: 'group', 'aria-label': 'Bố cục hiển thị' }, [
+        layoutGridBtn,
+        layoutStackBtn
+      ]),
+      addBlockBtn,
+      el('button', {
+        type: 'button',
+        className: 'lo-ghost-btn',
+        title: 'Bảng lệnh nhanh (Ctrl+K)',
+        'aria-label': 'Mở bảng lệnh nhanh',
+        onClick: openCommandPalette
+      }, [
+        createUiIcon('search'),
+        el('span', { className: 'lo-kbd lo-hide-sm', text: '⌘K' })
+      ])
+    ])
+  ]);
+
+  pageHost = el('main', { className: 'lo-page' });
+  scrollHost = el('div', { className: 'lo-scroll' }, [pageHost]);
+
+  // Spotlight-style Gemini con Pill scoped inside elevated sheet
+  aiInputEl = el('input', {
+    type: 'text',
+    className: 'lo-ai-input',
+    placeholder: 'Nhắn lệnh tiếng Việt cho Gemini con...',
+    'aria-label': 'Thanh lệnh trợ lý Gemini con'
+  });
+  aiSendBtn = el('button', {
+    type: 'submit',
+    className: 'lo-ai-send',
+    'aria-label': 'Gửi lệnh',
+    title: 'Thực hiện lệnh'
+  }, [createUiIcon('arrowUp')]);
+
+  aiInputEl.addEventListener('input', () => {
+    aiSendBtn.classList.toggle('is-ready', aiInputEl.value.trim().length > 0);
+  });
+
+  aiModeNode = el('span', { className: 'lo-ai-mode', text: getAiModeLabel() });
+  aiReplyHost = el('div', { style: { width: '100%', display: 'flex', justifyContent: 'center' } });
+
+  const aiForm = el('form', {
+    className: 'lo-ai-bar',
+    onSubmit: async (e) => {
+      e.preventDefault();
+      const cmd = aiInputEl.value.trim();
+      if (!cmd) return;
+      aiInputEl.value = '';
+      aiSendBtn.classList.remove('is-ready');
+      aiInputEl.disabled = true;
+      try {
+        const res = await runAgentCommand(cmd);
+        if (aiModeNode) aiModeNode.textContent = res.mode;
+        setAiReply(res.reply);
+      } catch (err) {
+        setAiReply(err.message || 'Không thể xử lý lệnh.');
+      } finally {
+        aiInputEl.disabled = false;
+        aiInputEl.focus();
+      }
+    }
+  }, [
+    el('span', { className: 'lo-ai-mark', text: '✦', 'aria-hidden': 'true' }),
+    aiInputEl,
+    aiModeNode,
+    aiSendBtn
+  ]);
+
+  const dock = el('div', { className: 'lo-dock' }, [aiReplyHost, aiForm]);
+  const sheet = el('section', { className: 'lo-sheet', 'aria-label': 'Trang làm việc' }, [topbar, scrollHost, dock]);
+
+  shellEl = el('div', { className: 'lo-shell' }, [backdrop, sidebar, sheet]);
+  clearNode(rootEl);
+  rootEl.appendChild(shellEl);
+  syncSidebarClasses(st);
+  shellBuilt = true;
+}
+
+function renderPage(st, meta = {}) {
+  const page = getActivePage(st);
+  const filter = getActiveFilter();
+  const visibleBlocks = filter === 'all'
+    ? page.blocks
+    : page.blocks.filter((b) => b.type === filter);
+
+  if (crumbTitleNode) crumbTitleNode.textContent = page.title;
+  if (layoutGridBtn) layoutGridBtn.classList.toggle('is-active', st.layoutMode !== 'stack');
+  if (layoutStackBtn) layoutStackBtn.classList.toggle('is-active', st.layoutMode === 'stack');
+
+  clearNode(pageHost);
+
+  // Editorial Page Hero
+  const pageIconBtn = el('button', {
+    type: 'button',
+    className: 'lo-page-icon-btn',
+    title: 'Đổi biểu tượng trang',
+    'aria-label': 'Đổi biểu tượng trang',
+    onClick: () => openIconPicker(pageIconBtn, page.icon, (k) => updatePageMeta(page.id, { icon: k }))
+  }, [createIconNode(page.icon)]);
+
+  const pageTitleInput = el('input', {
+    type: 'text',
+    className: 'lo-page-title-input',
+    value: page.title,
+    spellcheck: 'false',
+    'aria-label': 'Tiêu đề trang',
+    placeholder: 'Tiêu đề trang'
+  });
+
+  pageTitleInput.addEventListener('input', () => {
+    const val = pageTitleInput.value;
+    if (crumbTitleNode) crumbTitleNode.textContent = val || 'Trang mới';
+    updatePageMeta(page.id, { title: val }, { render: false });
+    const activeSbText = sbPagesHost?.querySelector('.lo-sb-page-wrap.is-active .lo-sb-text');
+    if (activeSbText) activeSbText.textContent = val || 'Trang mới';
+  });
+
+  pageTitleInput.addEventListener('blur', () => {
+    if (!pageTitleInput.value.trim()) {
+      pageTitleInput.value = 'Trang mới';
+      updatePageMeta(page.id, { title: 'Trang mới' }, { render: true });
+    }
+  });
+
+  heroDateNode = el('span', { text: formatVietnameseDateClock() });
+  const hero = el('div', { className: 'lo-hero' }, [
+    el('div', { className: 'lo-hero-meta' }, [
+      el('h1', { className: 'sr-only', text: `LifeOS — ${page.title}` }),
+      heroDateNode,
+      el('span', { text: '·' }),
+      el('span', { text: 'Lưu cục bộ' })
+    ]),
+    el('div', { className: 'lo-hero-row' }, [pageIconBtn, pageTitleInput])
+  ]);
+  pageHost.appendChild(hero);
+
+  if (filter !== 'all') {
+    const lensObj = LENS_ITEMS.find((l) => l.key === filter);
+    pageHost.appendChild(
+      el('div', { className: 'lo-filter-banner' }, [
+        el('span', { text: `Đang lọc theo: ${lensObj?.label || filter} (${visibleBlocks.length})` }),
+        el('button', {
+          type: 'button',
+          className: 'lo-composer-submit',
+          text: 'Hiện tất cả',
+          onClick: () => setActiveFilter('all')
+        })
+      ])
+    );
+  }
+
+  // Empty state (left-aligned editorial rows)
+  if (visibleBlocks.length === 0) {
+    const isFiltered = filter !== 'all';
+    pageHost.appendChild(
+      el('section', { className: 'lo-empty', 'aria-label': 'Trang đang trống' }, [
+        el('p', {
+          className: 'lo-empty-lead',
+          text: isFiltered
+            ? 'Trang này chưa có khối nào thuộc mục đang lọc.'
+            : 'Trang giấy này đang trống. Thêm một khối bên dưới để bắt đầu, hoặc nhắn lệnh tự nhiên vào thanh Gemini con.'
+        }),
+        el('div', { className: 'lo-empty-list' },
+          (isFiltered ? WIDGET_META.filter((m) => m.type === filter) : WIDGET_META).map((m) =>
+            el('button', {
+              type: 'button',
+              className: 'lo-empty-row',
+              onClick: () => addBlock(m.type)
+            }, [
+              el('span', { className: 'lo-empty-row-glyph', text: m.glyph, 'aria-hidden': 'true' }),
+              el('div', { className: 'lo-empty-row-main' }, [
+                el('div', { className: 'lo-empty-row-name', text: m.name }),
+                el('div', { className: 'lo-empty-row-desc', text: m.desc })
+              ]),
+              el('span', { className: 'lo-empty-row-plus', text: '+ Thêm', 'aria-hidden': 'true' })
+            ])
+          )
+        )
+      ])
+    );
+  } else {
+    const grid = el('div', { className: `lo-grid${st.layoutMode === 'stack' ? ' is-stack' : ''}` });
+    for (const blk of visibleBlocks) {
+      const card = createCardElement(blk, { onDelete: handleDeleteBlock });
+      if (card) grid.appendChild(card);
+    }
+    pageHost.appendChild(grid);
+  }
+
+  if (meta.focusPageTitle) {
+    requestAnimationFrame(() => {
+      pageTitleInput.focus();
+      pageTitleInput.select();
+    });
+  } else if (meta.focusBlockId) {
+    requestAnimationFrame(() => {
+      const card = pageHost.querySelector(`[data-block-id="${meta.focusBlockId}"]`);
+      const target = card?.querySelector('textarea, input.lo-card-title');
+      if (target) target.focus();
+    });
+  }
+}
+
+function render(st, meta = { render: true }) {
+  applyThemeToDocument(st);
+  if (!shellBuilt) buildAppShell();
+  syncSidebarClasses(st);
+  renderSidebar(st);
+  if (meta.render !== false) renderPage(st, meta);
+}
+
+function bindGlobalShortcuts() {
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (overlayRoot.firstChild) closeModal();
+      else openCommandPalette();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+      e.preventDefault();
+      handleToggleSidebar();
+      return;
+    }
+    if (e.altKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      togglePrivacyLock();
+      return;
+    }
+    if (e.key === 'Escape') {
+      closeActivePopover();
+      closeModal();
+      closeMobileDrawer();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (canUndo()) {
+        e.preventDefault();
+        undo();
+        showToast('Đã hoàn tác thao tác gần nhất.');
+      }
+    }
+  });
+}
+
+function startClock() {
+  const tick = () => {
+    if (heroDateNode) heroDateNode.textContent = formatVietnameseDateClock();
+    applyThemeToDocument(getState());
+  };
+  if (clockTimer) clearInterval(clockTimer);
+  clockTimer = setInterval(tick, 30000);
+}
+
+function registerServiceWorker() {
+  if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+}
+
+subscribe(render);
+bindGlobalShortcuts();
+render(getState(), { render: true });
+startClock();
+registerServiceWorker();
