@@ -1,10 +1,20 @@
 /* LifeOS Security, Schema v2 & Safe DOM Helpers */
 
-const ALLOWED_THEMES = new Set(['sand-moss', 'smoke-blue', 'warm-wood', 'quiet-stone']);
+const ALLOWED_THEMES = new Set(['sand-moss', 'warm-wood']);
 const ALLOWED_TYPES = new Set(['note', 'todo', 'schedule', 'counter', 'links']);
 const ALLOWED_SPANS = new Set(['sm', 'md', 'lg']);
 const ALLOWED_LAYOUTS = new Set(['grid', 'stack']);
 const ALLOWED_PROTOCOLS = new Set(['https:', 'http:', 'mailto:']);
+
+export function normalizeThemeId(rawTheme, fallback = 'sand-moss') {
+  if (rawTheme === 'warm-wood' || rawTheme === 'quiet-stone' || rawTheme === 'dark' || rawTheme === 'night') {
+    return 'warm-wood';
+  }
+  if (rawTheme === 'sand-moss' || rawTheme === 'smoke-blue' || rawTheme === 'light' || rawTheme === 'day') {
+    return 'sand-moss';
+  }
+  return ALLOWED_THEMES.has(fallback) ? fallback : 'sand-moss';
+}
 
 export const DEFAULT_ICONS = {
   note: '§',
@@ -268,8 +278,8 @@ export function sanitizeWorkspaceState(raw) {
   const base = createEmptyState();
   if (!raw || typeof raw !== 'object') return base;
 
-  const theme = ALLOWED_THEMES.has(raw.theme) ? raw.theme : base.theme;
-  const nightTheme = ALLOWED_THEMES.has(raw.nightTheme) ? raw.nightTheme : base.nightTheme;
+  const theme = normalizeThemeId(raw.theme, base.theme);
+  const nightTheme = 'warm-wood';
   const layoutMode = ALLOWED_LAYOUTS.has(raw.layoutMode) ? raw.layoutMode : base.layoutMode;
 
   const seenPageIds = new Set();

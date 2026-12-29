@@ -88,13 +88,82 @@ function isMobileViewport() {
   return window.innerWidth <= 860;
 }
 
+function getVietnameseGreeting(date = new Date()) {
+  const hour = date.getHours();
+  if (hour >= 5 && hour < 12) return 'Chào buổi sáng';
+  if (hour >= 12 && hour < 18) return 'Chào buổi chiều';
+  return 'Chào buổi tối';
+}
+
 function formatVietnameseDateClock(date = new Date()) {
   const days = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
   const dd = String(date.getDate()).padStart(2, '0');
   const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mi = String(date.getMinutes()).padStart(2, '0');
-  return `${days[date.getDay()]}, ${dd}/${mm} · ${hh}:${mi}`;
+  return `${getVietnameseGreeting(date)} · ${days[date.getDay()]}, ${dd} Tháng ${mm}`;
+}
+
+function buildTodayGlancePills(blocks, now = new Date()) {
+  if (!Array.isArray(blocks) || blocks.length === 0) return [];
+  const pills = [];
+
+  // 1. Todo count pill (strictly from real user items)
+  let totalTodos = 0;
+  let doneTodos = 0;
+  for (const blk of blocks) {
+    if (blk.type === 'todo' && Array.isArray(blk.data?.items)) {
+      totalTodos += blk.data.items.length;
+      doneTodos += blk.data.items.filter((it) => it.done).length;
+    }
+  }
+  if (totalTodos > 0) {
+    const remaining = totalTodos - doneTodos;
+    pills.push({
+      iconNode: createUiIcon('checkCircle'),
+      text: remaining === 0 ? `Đã xong hết ${totalTodos} việc` : `Còn ${remaining} việc cần làm`,
+      accent: remaining === 0,
+      filterKey: 'todo'
+    });
+  }
+
+  // 2. Next schedule slot pill
+  const schedItems = [];
+  for (const blk of blocks) {
+    if (blk.type === 'schedule' && Array.isArray(blk.data?.items)) {
+      for (const it of blk.data.items) {
+        if (it && it.title) schedItems.push(it);
+      }
+    }
+  }
+  if (schedItems.length > 0) {
+    schedItems.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+    const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const nextItem = schedItems.find((it) => String(it.time || '') >= nowHHMM);
+    pills.push({
+      iconNode: createIconNode('svg:clock'),
+      text: nextItem
+        ? `Tiếp theo ${nextItem.time} · ${nextItem.title}`
+        : `Hôm nay có ${schedItems.length} lịch`,
+      accent: Boolean(nextItem),
+      filterKey: 'schedule'
+    });
+  }
+
+  // 3. Primary goal tracker pill
+  const counters = blocks.filter((b) => b.type === 'counter' && b.data);
+  const featuredCounter = counters.find((c) => Number(c.data.target) > 0) || counters.find((c) => Number(c.data.value) !== 0);
+  if (featuredCounter) {
+    const { value = 0, target = 0, unit = '' } = featuredCounter.data;
+    const unitSuffix = unit ? ` ${unit}` : '';
+    const ratio = target > 0 ? `${value}/${target}${unitSuffix}` : `${value}${unitSuffix}`;
+    pills.push({
+      iconNode: createIconNode('svg:book'),
+      text: `${featuredCounter.title} ${ratio}`,
+      accent: target > 0 && value >= target,
+      filterKey: 'counter'
+    });
+  }
+
+  return pills;
 }
 
 function applyThemeToDocument(st) {
@@ -275,8 +344,8 @@ function openCommandPalette() {
       }
     })),
     ...THEMES.map((t) => ({
-      glyph: '◈',
-      label: `Màu giao diện: ${t.name}`,
+      glyph: t.mode === 'dark' ? '☾' : '☀',
+      label: `Chế độ ${t.name}`,
       group: 'Giao diện',
       run: () => setTheme(t.id)
     })),
@@ -324,7 +393,7 @@ function openCommandPalette() {
   const searchInput = el('input', {
     type: 'text',
     className: 'lo-palette-input',
-    placeholder: 'Tìm nhanh thẻ, trang, lệnh hoặc đổi màu giao diện...',
+    placeholder: 'Tìm nhanh thẻ, trang, lệnh hoặc đổi Ngày / Đêm...',
     'aria-label': 'Tìm nhanh'
   });
 
@@ -420,29 +489,48 @@ function triggerDownloadJson(obj, filename) {
 function openSettingsModal() {
   const st = getState();
   const aiCfg = getAiConfig();
+  const effectiveNow = resolveEffectiveTheme(st);
+
+  const dayModeBtn = el('button', {
+    type: 'button',
+    className: `lo-btn lo-btn-soft${effectiveNow === 'sand-moss' ? ' is-selected-mode' : ''}`,
+    onClick: () => {
+      setTheme('sand-moss');
+      dayModeBtn.classList.add('is-selected-mode');
+      nightModeBtn.classList.remove('is-selected-mode');
+      autoNightToggle.classList.remove('is-on');
+      autoNightToggle.setAttribute('aria-checked', 'false');
+    }
+  }, [createUiIcon('sun'), el('span', { text: 'Ban ngày' })]);
+
+  const nightModeBtn = el('button', {
+    type: 'button',
+    className: `lo-btn lo-btn-soft${effectiveNow === 'warm-wood' ? ' is-selected-mode' : ''}`,
+    onClick: () => {
+      setTheme('warm-wood');
+      nightModeBtn.classList.add('is-selected-mode');
+      dayModeBtn.classList.remove('is-selected-mode');
+      autoNightToggle.classList.remove('is-on');
+      autoNightToggle.setAttribute('aria-checked', 'false');
+    }
+  }, [createUiIcon('moon'), el('span', { text: 'Ban đêm' })]);
 
   const autoNightToggle = el('button', {
     type: 'button',
     className: `lo-toggle${st.autoNight ? ' is-on' : ''}`,
     role: 'switch',
     'aria-checked': st.autoNight ? 'true' : 'false',
-    'aria-label': 'Tự chuyển giao diện tối ban đêm',
+    'aria-label': 'Tự chuyển chế độ Ngày và Đêm theo giờ',
     onClick: () => {
       const next = !getState().autoNight;
       updateSettings({ autoNight: next });
       autoNightToggle.classList.toggle('is-on', next);
       autoNightToggle.setAttribute('aria-checked', next ? 'true' : 'false');
+      const eff = resolveEffectiveTheme(getState());
+      dayModeBtn.classList.toggle('is-selected-mode', eff === 'sand-moss');
+      nightModeBtn.classList.toggle('is-selected-mode', eff === 'warm-wood');
     }
   });
-
-  const nightSelect = el('select', {
-    className: 'lo-input',
-    'aria-label': 'Màu giao diện buổi tối',
-    onChange: () => updateSettings({ nightTheme: nightSelect.value })
-  }, [
-    el('option', { value: 'warm-wood', text: 'Đêm gỗ ấm', selected: st.nightTheme === 'warm-wood' }),
-    el('option', { value: 'quiet-stone', text: 'Xám đá tĩnh', selected: st.nightTheme === 'quiet-stone' })
-  ]);
 
   const strictToggle = el('button', {
     type: 'button',
@@ -549,17 +637,14 @@ function openSettingsModal() {
 
   openModalShell('Cài đặt & Sao lưu', [
     el('section', { className: 'lo-section' }, [
-      el('div', { className: 'lo-section-title', text: 'Giao diện & Giờ tối' }),
+      el('div', { className: 'lo-section-title', text: 'Chế độ Ngày & Đêm' }),
+      el('div', { className: 'lo-btn-row' }, [dayModeBtn, nightModeBtn]),
       el('div', { className: 'lo-field-row' }, [
         el('div', null, [
-          el('div', { className: 'lo-label', text: 'Tự chuyển sang màu tối (19:00–06:00)' }),
-          el('div', { className: 'lo-section-desc', text: 'Đổi sắc độ dịu mắt vào buổi tối theo giờ máy.' })
+          el('div', { className: 'lo-label', text: 'Tự chuyển sang chế độ Đêm (19:00–06:00)' }),
+          el('div', { className: 'lo-section-desc', text: 'Ban ngày dùng nền sáng ấm, buổi tối tự chuyển sang nền tối dịu mắt.' })
         ]),
         autoNightToggle
-      ]),
-      el('div', { className: 'lo-field-stack' }, [
-        el('label', { className: 'lo-label', text: 'Màu giao diện buổi tối' }),
-        nightSelect
       ])
     ]),
     el('section', { className: 'lo-section' }, [
@@ -756,22 +841,23 @@ function renderSidebar(st) {
     );
   }
 
-  // 4 Palette quick dots
+  // Day / Night (Sun & Moon) segmented switcher
   const effective = resolveEffectiveTheme(st);
   clearNode(sbSwatchHost);
   for (const t of THEMES) {
-    const dot = el('button', {
+    const isActive = effective === t.id;
+    const modeBtn = el('button', {
       type: 'button',
-      className: `lo-swatch-dot${effective === t.id ? ' is-active' : ''}`,
-      title: t.name,
-      'aria-label': `Đổi sang bảng màu ${t.name}`,
-      'aria-pressed': effective === t.id ? 'true' : 'false',
-      style: {
-        background: `linear-gradient(135deg, ${t.bg} 50%, ${t.accent} 50%)`
-      },
+      className: `lo-mode-btn${isActive ? ' is-active' : ''}`,
+      title: `Chế độ ${t.name}`,
+      'aria-label': `Chuyển sang chế độ ${t.name}`,
+      'aria-pressed': isActive ? 'true' : 'false',
       onClick: () => setTheme(t.id)
-    });
-    sbSwatchHost.appendChild(dot);
+    }, [
+      createUiIcon(t.icon || (t.mode === 'dark' ? 'moon' : 'sun')),
+      el('span', { text: t.shortLabel || t.name })
+    ]);
+    sbSwatchHost.appendChild(modeBtn);
   }
 }
 
@@ -780,7 +866,7 @@ function buildAppShell() {
 
   sbPagesHost = el('div', { className: 'lo-sb-group' });
   sbLensHost = el('div', { className: 'lo-sb-group' });
-  sbSwatchHost = el('div', { className: 'lo-swatch-dots' });
+  sbSwatchHost = el('div', { className: 'lo-mode-seg', role: 'group', 'aria-label': 'Chế độ Ngày và Đêm' });
 
   const sidebar = el('aside', { className: 'lo-sidebar', 'aria-label': 'Thanh điều hướng' }, [
     el('div', { className: 'lo-sb-brand' }, [
@@ -821,7 +907,7 @@ function buildAppShell() {
     ]),
     el('div', { className: 'lo-sb-foot' }, [
       el('div', { className: 'lo-swatch-bar' }, [
-        el('span', { className: 'lo-swatch-title', text: 'Màu giao diện' }),
+        el('span', { className: 'lo-swatch-title', text: 'Giao diện' }),
         sbSwatchHost
       ]),
       el('div', { className: 'lo-sb-foot-actions' }, [
@@ -913,7 +999,7 @@ function buildAppShell() {
   aiInputEl = el('input', {
     type: 'text',
     className: 'lo-ai-input',
-    placeholder: 'Gõ lệnh tạo nhanh (VD: danh sách việc: đọc tài liệu, tập thể dục)...',
+    placeholder: 'Nhắn lệnh tiếng Việt cho Gemini con...',
     'aria-label': 'Ô nhập yêu cầu trợ lý'
   });
   aiSendBtn = el('button', {
@@ -973,6 +1059,7 @@ function renderPage(st, meta = {}) {
   const visibleBlocks = filter === 'all'
     ? page.blocks
     : page.blocks.filter((b) => b.type === filter);
+  const staggerAll = !meta.reason || ['select-page', 'add-page', 'filter', 'layout', 'replace', 'reset'].includes(meta.reason);
 
   if (crumbTitleNode) crumbTitleNode.textContent = page.title;
   if (layoutGridBtn) layoutGridBtn.classList.toggle('is-active', st.layoutMode !== 'stack');
@@ -980,7 +1067,7 @@ function renderPage(st, meta = {}) {
 
   clearNode(pageHost);
 
-  // Editorial Page Hero
+  // Editorial "Today" Glance Hero
   const pageIconBtn = el('button', {
     type: 'button',
     className: 'lo-page-icon-btn',
@@ -1014,16 +1101,17 @@ function renderPage(st, meta = {}) {
   });
 
   heroDateNode = el('span', { text: formatVietnameseDateClock() });
+  const heroPillsNode = el('div', { className: 'lo-hero-pills', 'aria-label': 'Tóm tắt nhanh hôm nay' });
   const hero = el('div', { className: 'lo-hero' }, [
     el('div', { className: 'lo-hero-meta' }, [
       el('h1', { className: 'sr-only', text: `LifeOS — ${page.title}` }),
-      heroDateNode,
-      el('span', { text: '·' }),
-      el('span', { text: 'Tự lưu trên máy' })
+      heroDateNode
     ]),
-    el('div', { className: 'lo-hero-row' }, [pageIconBtn, pageTitleInput])
+    el('div', { className: 'lo-hero-row' }, [pageIconBtn, pageTitleInput]),
+    heroPillsNode
   ]);
   pageHost.appendChild(hero);
+  syncHeroPills(st);
 
   if (filter !== 'all') {
     const lensObj = LENS_ITEMS.find((l) => l.key === filter);
@@ -1040,7 +1128,7 @@ function renderPage(st, meta = {}) {
     );
   }
 
-  // Empty state (left-aligned editorial rows)
+  // Empty state (elevated tool tiles, staggered on page open)
   if (visibleBlocks.length === 0) {
     const isFiltered = filter !== 'all';
     pageHost.appendChild(
@@ -1052,10 +1140,10 @@ function renderPage(st, meta = {}) {
             : 'Trang này đang trống. Bấm chọn một công cụ bên dưới để tạo thẻ đầu tiên, hoặc gõ yêu cầu vào ô trợ lý ở cuối màn hình.'
         }),
         el('div', { className: 'lo-empty-list' },
-          (isFiltered ? WIDGET_META.filter((m) => m.type === filter) : WIDGET_META).map((m) =>
-            el('button', {
+          (isFiltered ? WIDGET_META.filter((m) => m.type === filter) : WIDGET_META).map((m, idx) => {
+            const tile = el('button', {
               type: 'button',
-              className: 'lo-empty-row',
+              className: `lo-empty-row${staggerAll ? ' is-stagger-in' : ''}`,
               onClick: () => addBlock(m.type)
             }, [
               el('span', { className: 'lo-empty-row-glyph', text: m.glyph, 'aria-hidden': 'true' }),
@@ -1064,17 +1152,27 @@ function renderPage(st, meta = {}) {
                 el('div', { className: 'lo-empty-row-desc', text: m.desc })
               ]),
               el('span', { className: 'lo-empty-row-plus', text: '+ Tạo thẻ', 'aria-hidden': 'true' })
-            ])
-          )
+            ]);
+            if (staggerAll) tile.style.setProperty('--stagger-i', String(Math.min(idx, 8)));
+            return tile;
+          })
         )
       ])
     );
   } else {
     const grid = el('div', { className: `lo-grid${st.layoutMode === 'stack' ? ' is-stack' : ''}` });
-    for (const blk of visibleBlocks) {
+    visibleBlocks.forEach((blk, idx) => {
       const card = createCardElement(blk, { onDelete: handleDeleteBlock });
-      if (card) grid.appendChild(card);
-    }
+      if (!card) return;
+      if (staggerAll) {
+        card.classList.add('is-stagger-in');
+        card.style.setProperty('--stagger-i', String(Math.min(idx, 8)));
+      } else if (meta.reason === 'add-block' && meta.focusBlockId === blk.id) {
+        card.classList.add('is-stagger-in');
+        card.style.setProperty('--stagger-i', '0');
+      }
+      grid.appendChild(card);
+    });
     pageHost.appendChild(grid);
   }
 
@@ -1092,12 +1190,36 @@ function renderPage(st, meta = {}) {
   }
 }
 
+function syncHeroPills(st = getState()) {
+  const host = pageHost?.querySelector('.lo-hero-pills');
+  if (!host) return;
+  const page = getActivePage(st);
+  const filter = getActiveFilter();
+  const glancePills = buildTodayGlancePills(page?.blocks || []);
+  clearNode(host);
+  host.hidden = glancePills.length === 0;
+  for (const p of glancePills) {
+    host.appendChild(
+      el('button', {
+        type: 'button',
+        className: `lo-hero-pill${p.accent ? ' is-accent' : ''}`,
+        title: 'Bấm để lọc nhanh',
+        onClick: () => setActiveFilter(filter === p.filterKey ? 'all' : p.filterKey)
+      }, [
+        p.iconNode,
+        el('span', { className: 'lo-hero-pill-text', text: p.text })
+      ])
+    );
+  }
+}
+
 function render(st, meta = { render: true }) {
   applyThemeToDocument(st);
   if (!shellBuilt) buildAppShell();
   syncSidebarClasses(st);
   renderSidebar(st);
   if (meta.render !== false) renderPage(st, meta);
+  else syncHeroPills(st);
 }
 
 function bindGlobalShortcuts() {

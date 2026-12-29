@@ -40,7 +40,7 @@ const ACTION_SCHEMA_GUIDE = `Chỉ trả về JSON hợp lệ theo cấu trúc:
     { "type": "add_link", "blockId": "...", "label": "...", "url": "https://..." },
     { "type": "delete_block", "blockId": "..." },
     { "type": "set_icon", "blockId": "...", "icon": "◈" },
-    { "type": "set_theme", "theme": "sand-moss|smoke-blue|warm-wood|quiet-stone" },
+    { "type": "set_theme", "theme": "sand-moss|warm-wood" },
     { "type": "undo" }
   ]
 }`;
@@ -161,20 +161,14 @@ function parseOfflineCommand(rawText) {
     return { reply: `Chưa tìm thấy trang "${switchPageMatch[1]}".`, actions: [] };
   }
 
-  // Theme switch
-  if (/(theme|bang mau|mau nen|che do|giao dien|doi mau|chuyen sang|sang |toi )/.test(n) ||
-      ['cat am', 'xanh khoi', 'dem go', 'xam da'].some((k) => n === k)) {
-    if (/(cat am|reu|sand|che do sang|light mode)/.test(n)) {
-      return { reply: 'Đã chuyển sang bảng màu Cát ấm & Rêu.', actions: [{ type: 'set_theme', theme: 'sand-moss' }] };
+  // Theme switch (Day / Night)
+  if (/(theme|bang mau|mau nen|che do|giao dien|doi mau|chuyen sang|ban ngay|ban dem|buoi sang|buoi toi)/.test(n) ||
+      ['ngay', 'dem', 'sang', 'toi', 'cat am', 'dem go'].some((k) => n === k)) {
+    if (/(ban dem|che do dem|che do toi|giao dien toi|buoi toi|dark|night|dem go|go am|xam da)/.test(n) || n === 'dem' || n === 'toi') {
+      return { reply: 'Đã chuyển sang chế độ Ban đêm.', actions: [{ type: 'set_theme', theme: 'warm-wood' }] };
     }
-    if (/(xanh khoi|smoke|xanh diu)/.test(n)) {
-      return { reply: 'Đã chuyển sang bảng màu Xanh khói dịu.', actions: [{ type: 'set_theme', theme: 'smoke-blue' }] };
-    }
-    if (/(dem go|go am|warm wood|che do toi|dark mode|ban dem)/.test(n)) {
-      return { reply: 'Đã chuyển sang bảng màu Đêm gỗ ấm.', actions: [{ type: 'set_theme', theme: 'warm-wood' }] };
-    }
-    if (/(xam da|stone|toi gian)/.test(n)) {
-      return { reply: 'Đã chuyển sang bảng màu Xám đá tĩnh.', actions: [{ type: 'set_theme', theme: 'quiet-stone' }] };
+    if (/(ban ngay|che do ngay|che do sang|giao dien sang|buoi sang|light|day|cat am|reu|xanh khoi)/.test(n) || n === 'ngay' || n === 'sang') {
+      return { reply: 'Đã chuyển sang chế độ Ban ngày.', actions: [{ type: 'set_theme', theme: 'sand-moss' }] };
     }
   }
 
@@ -561,8 +555,8 @@ function executeValidatedActions(actions) {
         break;
       }
       case 'set_theme': {
-        if (THEMES.some((t) => t.id === act.theme)) {
-          setTheme(act.theme);
+        if (typeof act.theme === 'string' && act.theme.trim()) {
+          setTheme(act.theme.trim());
           count += 1;
         }
         break;
