@@ -49,11 +49,11 @@ export const THEMES = [
 ];
 
 export const DEFAULT_BLOCK_TITLES = {
-  note: 'Ghi chú',
-  todo: 'Việc cần làm',
-  schedule: 'Mốc giờ',
-  counter: 'Bộ đếm',
-  links: 'Liên kết'
+  note: 'Sổ ghi chú',
+  todo: 'Danh sách việc',
+  schedule: 'Thời gian biểu',
+  counter: 'Theo dõi mục tiêu',
+  links: 'Trang web hay dùng'
 };
 
 export function resolveEffectiveTheme(st) {

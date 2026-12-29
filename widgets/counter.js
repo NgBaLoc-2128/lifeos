@@ -29,17 +29,17 @@ function openCounterConfigPopover(anchorEl, block) {
     closeActivePopover();
   };
 
-  const form = el('form', { className: 'lo-popover lo-config-popover', role: 'dialog', 'aria-label': 'Thiết lập bộ đếm', onSubmit: saveAndClose }, [
-    el('div', { className: 'lo-pop-title', text: 'Thiết lập bộ đếm' }),
-    el('label', { className: 'lo-field-stack' }, [el('span', { className: 'lo-label', text: 'Giá trị hiện tại' }), valInput]),
-    el('label', { className: 'lo-field-stack' }, [el('span', { className: 'lo-label', text: 'Đơn vị' }), unitInput]),
-    el('label', { className: 'lo-field-stack' }, [el('span', { className: 'lo-label', text: 'Bước nhảy mỗi lần bấm' }), stepInput]),
+  const form = el('form', { className: 'lo-popover lo-config-popover', role: 'dialog', 'aria-label': 'Cài đặt mục tiêu & đơn vị', onSubmit: saveAndClose }, [
+    el('div', { className: 'lo-pop-title', text: 'Cài đặt mục tiêu & đơn vị' }),
+    el('label', { className: 'lo-field-stack' }, [el('span', { className: 'lo-label', text: 'Số hiện tại' }), valInput]),
+    el('label', { className: 'lo-field-stack' }, [el('span', { className: 'lo-label', text: 'Đơn vị tính' }), unitInput]),
+    el('label', { className: 'lo-field-stack' }, [el('span', { className: 'lo-label', text: 'Mỗi lần bấm cộng/trừ' }), stepInput]),
     el('label', { className: 'lo-field-stack' }, [el('span', { className: 'lo-label', text: 'Mục tiêu' }), targetInput]),
     el('div', { className: 'lo-btn-row', style: { justifyContent: 'space-between', paddingTop: '4px' } }, [
       el('button', {
         type: 'button',
         className: 'lo-btn lo-btn-soft',
-        text: 'Đặt về 0',
+        text: 'Đặt lại về 0',
         onClick: () => {
           updateBlock(block.id, (blk) => {
             blk.data.value = 0;
@@ -68,7 +68,7 @@ export function renderCounterWidget(block) {
   const targetBtn = el('button', {
     type: 'button',
     className: 'lo-counter-target-btn',
-    title: 'Bấm để chỉnh đơn vị, bước nhảy hoặc mục tiêu',
+    title: 'Bấm để cài đặt mục tiêu & đơn vị',
     onClick: () => openCounterConfigPopover(targetBtn, { ...block, data: { ...data, value: curValue } })
   });
 
@@ -127,7 +127,7 @@ export function renderCounterWidget(block) {
 
   const menuExtras = [
     {
-      label: 'Thiết lập bộ đếm...',
+      label: 'Cài đặt mục tiêu & đơn vị...',
       icon: 'ui:sliders',
       onClick: (anchor) => openCounterConfigPopover(anchor, { ...block, data: { ...data, value: curValue } })
     },

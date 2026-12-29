@@ -267,11 +267,11 @@ export function openIconPicker(anchorEl, currentKey, onSelect) {
   const popover = el('div', {
     className: 'lo-popover lo-icon-popover',
     role: 'dialog',
-    'aria-label': 'Chọn icon hoặc kí tự'
+    'aria-label': 'Chọn biểu tượng hoặc kí hiệu'
   }, [
-    el('div', { className: 'lo-pop-title', text: 'Kí tự biên tập' }),
+    el('div', { className: 'lo-pop-title', text: 'Kí hiệu đơn giản' }),
     symbolGrid,
-    el('div', { className: 'lo-pop-title', text: 'Icon nét mảnh' }),
+    el('div', { className: 'lo-pop-title', text: 'Hình biểu tượng' }),
     svgGrid
   ]);
 

@@ -84,9 +84,9 @@ export function clearAiConfig() {
 
 export function getAiModeLabel() {
   const cfg = getAiConfig();
-  if (cfg.proxyUrl) return 'Proxy AI';
-  if (cfg.sessionKey) return 'Phiên AI';
-  return 'Cục bộ';
+  if (cfg.proxyUrl) return 'Qua máy chủ AI';
+  if (cfg.sessionKey) return 'Đã nối AI';
+  return 'Trên máy';
 }
 
 function norm(s) {
@@ -179,7 +179,7 @@ function parseOfflineCommand(rawText) {
   }
 
   // Change icon
-  const iconMatch = text.match(/^(?:đổi|doi)\s+icon\s+(.+?)\s+(?:thành|thanh|sang)\s+(\S+)$/i);
+  const iconMatch = text.match(/^(?:đổi|doi)\s+(?:icon|biểu tượng|bieu tuong)\s+(.+?)\s+(?:thành|thanh|sang)\s+(\S+)$/i);
   if (iconMatch) {
     const target = findBlockByHint(blocks, iconMatch[1]);
     return target
@@ -227,26 +227,26 @@ function parseOfflineCommand(rawText) {
 
   // Link creation / addition
   const urlMatch = text.match(/((?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(?:com|vn|org|net|io|dev|edu|app|google|me)(?:\/\S*)?)/i);
-  if (urlMatch && /(link|lien ket|url|trang|luu|mo)/.test(n)) {
+  if (urlMatch && /(link|lien ket|url|trang|web|luu|mo)/.test(n)) {
     const safeUrl = sanitizeUrl(urlMatch[1]);
     if (safeUrl) {
       const label = text
         .replace(urlMatch[1], '')
-        .replace(/^(?:(?:tạo|tao|thêm|them|lưu|luu)\s+)?(?:thẻ\s+|the\s+)?(?:liên kết|lien ket|link|url)\s*:?\s*/i, '')
+        .replace(/^(?:(?:tạo|tao|thêm|them|lưu|luu)\s+)?(?:thẻ\s+|the\s+)?(?:trang web hay dùng|trang web hay dung|trang web|liên kết|lien ket|link|url)\s*:?\s*/i, '')
         .trim();
       const existingLinks = blocks.find((b) => b.type === 'links');
       if (existingLinks && !/^(tạo|tao)\s+(thẻ|the)/i.test(text)) {
         return {
-          reply: `Đã thêm liên kết vào "${existingLinks.title}".`,
+          reply: `Đã thêm trang web vào "${existingLinks.title}".`,
           actions: [{ type: 'add_link', blockId: existingLinks.id, label, url: safeUrl }]
         };
       }
       return {
-        reply: 'Đã tạo thẻ Liên kết mới.',
+        reply: 'Đã tạo thẻ Trang web hay dùng mới.',
         actions: [{
           type: 'create_block',
           blockType: 'links',
-          title: 'Liên kết',
+          title: 'Trang web hay dùng',
           icon: '⌁',
           data: { items: [{ id: uid('lk'), label, url: safeUrl }] }
         }]
@@ -254,9 +254,9 @@ function parseOfflineCommand(rawText) {
     }
   }
 
-  // Counter creation
-  if (/(bo dem|counter|theo doi)/.test(n)) {
-    let body = text.replace(/^(?:(?:tạo|tao|thêm|them)\s+)?(?:thẻ\s+|the\s+)?(?:bộ đếm|bo dem|counter)\s*:?\s*/i, '').trim();
+  // Counter / goal tracker creation
+  if (/(bo dem|counter|theo doi muc tieu|theo doi)/.test(n)) {
+    let body = text.replace(/^(?:(?:tạo|tao|thêm|them)\s+)?(?:thẻ\s+|the\s+)?(?:theo dõi mục tiêu|theo doi muc tieu|bộ đếm|bo dem|counter)\s*:?\s*/i, '').trim();
     let target = 0;
     let unit = '';
     const goalMatch = body.match(/(?:mục tiêu|muc tieu|goal|đích|dich)\s+(\d+(?:[.,]\d+)?)\s*([^\d,;]*)/i);
@@ -265,9 +265,9 @@ function parseOfflineCommand(rawText) {
       unit = goalMatch[2].trim();
       body = body.replace(goalMatch[0], '').trim();
     }
-    const title = body.replace(/[-:]+$/, '').trim() || 'Bộ đếm';
+    const title = body.replace(/[-:]+$/, '').trim() || 'Theo dõi mục tiêu';
     return {
-      reply: `Đã tạo bộ đếm "${title}"${target > 0 ? ` (mục tiêu ${target}${unit ? ` ${unit}` : ''})` : ''}.`,
+      reply: `Đã tạo thẻ "${title}"${target > 0 ? ` (mục tiêu ${target}${unit ? ` ${unit}` : ''})` : ''}.`,
       actions: [{
         type: 'create_block',
         blockType: 'counter',
@@ -281,26 +281,26 @@ function parseOfflineCommand(rawText) {
 
   // Schedule creation / slot addition
   const timeInfo = extractTimeFromText(text);
-  if (timeInfo && (/(lich|moc gio|nhac|gio|luc|tao|them)/.test(n) || /^\d{1,2}[:h]/i.test(text))) {
+  if (timeInfo && (/(thoi gian bieu|lich|moc gio|nhac|gio|luc|tao|them)/.test(n) || /^\d{1,2}[:h]/i.test(text))) {
     const cleanedTitle = text
-      .replace(/^(?:(?:tạo|tao|thêm|them|đặt|dat)\s+)?(?:thẻ\s+|the\s+)?(?:mốc giờ|moc gio|lịch|lich|nhắc|nhac)\s*:?\s*/i, '')
+      .replace(/^(?:(?:tạo|tao|thêm|them|đặt|dat)\s+)?(?:thẻ\s+|the\s+)?(?:thời gian biểu|thoi gian bieu|mốc giờ|moc gio|lịch|lich|nhắc|nhac)\s*:?\s*/i, '')
       .replace(timeInfo.token, '')
       .replace(/^\s*(?:lúc|luc|vào|vao|[-:,])\s*/i, '')
       .replace(/\s{2,}/g, ' ')
-      .trim() || 'Mốc mới';
+      .trim() || 'Lịch mới';
     const existingSched = blocks.find((b) => b.type === 'schedule');
     if (existingSched && !/^(tạo|tao)\s+(thẻ|the)/i.test(text)) {
       return {
-        reply: `Đã thêm mốc ${timeInfo.time} vào "${existingSched.title}".`,
+        reply: `Đã thêm lịch ${timeInfo.time} vào "${existingSched.title}".`,
         actions: [{ type: 'add_schedule', blockId: existingSched.id, time: timeInfo.time, title: cleanedTitle, place: '' }]
       };
     }
     return {
-      reply: `Đã tạo thẻ Mốc giờ với mốc ${timeInfo.time}.`,
+      reply: `Đã tạo Thời gian biểu với lịch lúc ${timeInfo.time}.`,
       actions: [{
         type: 'create_block',
         blockType: 'schedule',
-        title: 'Mốc giờ',
+        title: 'Thời gian biểu',
         icon: '◷',
         data: { items: [{ id: uid('sc'), time: timeInfo.time, title: cleanedTitle, place: '' }] }
       }]
@@ -308,9 +308,9 @@ function parseOfflineCommand(rawText) {
   }
 
   // Todo list creation or add item
-  if (/(viec can lam|viec|todo|checklist|danh sach|can lam)/.test(n)) {
+  if (/(danh sach viec|viec can lam|viec|todo|checklist|danh sach|can lam)/.test(n)) {
     const rawBody = text
-      .replace(/^(?:(?:tạo|tao|thêm|them|lập|lap)\s+)?(?:thẻ\s+|the\s+)?(?:danh sách\s+|danh sach\s+)?(?:việc cần làm|viec can lam|việc|viec|todo|checklist|cần làm|can lam)\s*:?\s*/i, '')
+      .replace(/^(?:(?:tạo|tao|thêm|them|lập|lap)\s+)?(?:thẻ\s+|the\s+)?(?:danh sách việc|danh sach viec|danh sách\s+|danh sach\s+)?(?:việc cần làm|viec can lam|việc|viec|todo|checklist|cần làm|can lam)\s*:?\s*/i, '')
       .trim();
 
     if (/^(them|thêm)\s+(viec|việc|muc|mục)\s+/i.test(text) && rawBody && !rawBody.includes(',') && !rawBody.includes(';')) {
@@ -325,11 +325,11 @@ function parseOfflineCommand(rawText) {
 
     const parts = rawBody ? rawBody.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean) : [];
     return {
-      reply: parts.length > 0 ? `Đã tạo thẻ Việc cần làm (${parts.length} mục).` : 'Đã tạo thẻ Việc cần làm trống.',
+      reply: parts.length > 0 ? `Đã tạo Danh sách việc (${parts.length} việc).` : 'Đã tạo Danh sách việc trống.',
       actions: [{
         type: 'create_block',
         blockType: 'todo',
-        title: 'Việc cần làm',
+        title: 'Danh sách việc',
         icon: '○',
         data: { items: parts.map((p) => ({ id: uid('td'), text: p, done: false })) }
       }]
@@ -337,16 +337,16 @@ function parseOfflineCommand(rawText) {
   }
 
   // Note creation
-  if (/(ghi chu|note|luu y|viet)/.test(n)) {
+  if (/(so ghi chu|ghi chu|note|luu y|viet)/.test(n)) {
     const body = text
-      .replace(/^(?:(?:tạo|tao|thêm|them|viết|viet|lưu|luu)\s+)?(?:thẻ\s+|the\s+)?(?:ghi chú|ghi chu|note|lưu ý|luu y)\s*:?\s*/i, '')
+      .replace(/^(?:(?:tạo|tao|thêm|them|viết|viet|lưu|luu)\s+)?(?:thẻ\s+|the\s+)?(?:sổ ghi chú|so ghi chu|ghi chú|ghi chu|note|lưu ý|luu y)\s*:?\s*/i, '')
       .trim();
     return {
-      reply: 'Đã tạo thẻ Ghi chú mới.',
+      reply: 'Đã tạo Sổ ghi chú mới.',
       actions: [{
         type: 'create_block',
         blockType: 'note',
-        title: 'Ghi chú',
+        title: 'Sổ ghi chú',
         icon: '§',
         data: { text: body }
       }]
@@ -354,11 +354,11 @@ function parseOfflineCommand(rawText) {
   }
 
   return {
-    reply: 'Đã lưu vào một thẻ Ghi chú nhanh (chế độ cục bộ).',
+    reply: 'Đã lưu vào một thẻ Sổ ghi chú nhanh (chạy trên máy).',
     actions: [{
       type: 'create_block',
       blockType: 'note',
-      title: 'Ghi chú nhanh',
+      title: 'Sổ ghi chú',
       icon: '§',
       data: { text }
     }]
@@ -585,18 +585,18 @@ export async function runAgentCommand(inputText) {
 
   const cfg = getAiConfig();
   let plan;
-  let mode = 'Cục bộ';
+  let mode = 'Trên máy';
 
   if (cfg.proxyUrl || cfg.sessionKey) {
     try {
       plan = await callRemoteAi(text, cfg);
-      mode = cfg.proxyUrl ? 'Proxy AI' : 'Phiên AI';
+      mode = cfg.proxyUrl ? 'Qua máy chủ AI' : 'Đã nối AI';
     } catch (err) {
       const fallback = parseOfflineCommand(text);
       const executed = executeValidatedActions(fallback.actions);
       return {
-        reply: `${err.message} Đã chuyển sang xử lý cục bộ: ${fallback.reply}`,
-        mode: 'Cục bộ',
+        reply: `${err.message} Đã chuyển sang xử lý trên máy: ${fallback.reply}`,
+        mode: 'Trên máy',
         executed
       };
     }

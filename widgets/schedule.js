@@ -5,7 +5,7 @@ import { updateBlock } from '../core/storage.js';
 
 export function renderScheduleWidget(block) {
   const items = Array.isArray(block.data?.items) ? block.data.items : [];
-  const badge = items.length > 0 ? `${items.length} mốc` : null;
+  const badge = items.length > 0 ? `${items.length} lịch` : null;
 
   const listNode = el('div', { className: 'lo-list' },
     items.map((item) => {
@@ -19,8 +19,8 @@ export function renderScheduleWidget(block) {
         el('button', {
           type: 'button',
           className: 'lo-row-del',
-          'aria-label': `Xóa mốc ${item.time} ${item.title}`,
-          title: 'Xóa mốc',
+          'aria-label': `Xóa lịch ${item.time} ${item.title}`,
+          title: 'Xóa lịch',
           onClick: () => {
             updateBlock(block.id, (blk) => {
               blk.data.items = blk.data.items.filter((x) => x.id !== item.id);
@@ -39,7 +39,7 @@ export function renderScheduleWidget(block) {
       el('button', {
         type: 'button',
         className: 'lo-ghost-add-row',
-        text: '+ Thêm mốc giờ...',
+        text: '+ Thêm lịch / khung giờ...',
         onClick: showComposer
       })
     );
@@ -55,8 +55,8 @@ export function renderScheduleWidget(block) {
     const titleInput = el('input', {
       type: 'text',
       className: 'lo-ghost-input',
-      placeholder: 'Nội dung mốc giờ...',
-      'aria-label': 'Nội dung mốc giờ'
+      placeholder: 'Tên môn học, lịch hẹn...',
+      'aria-label': 'Nội dung lịch'
     });
     const placeInput = el('input', {
       type: 'text',

@@ -22,7 +22,7 @@ export function renderNoteWidget(block) {
   let saveTimer = null;
   const textarea = el('textarea', {
     className: 'lo-note-area',
-    placeholder: 'Viết ghi chú...',
+    placeholder: 'Viết nháp, ý tưởng hoặc ghi nhớ...',
     'aria-label': `Nội dung ${block.title}`,
     rows: 3
   });

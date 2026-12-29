@@ -76,12 +76,12 @@ let aiSendBtn = null;
 let privacyOverlay = null;
 
 const LENS_ITEMS = [
-  { key: 'all', label: 'Tất cả khối', glyph: '◈' },
-  { key: 'note', label: 'Ghi chú', glyph: '§' },
-  { key: 'todo', label: 'Việc cần làm', glyph: '○' },
-  { key: 'schedule', label: 'Mốc giờ', glyph: '◷' },
-  { key: 'counter', label: 'Bộ đếm', glyph: '№' },
-  { key: 'links', label: 'Liên kết', glyph: '⌁' }
+  { key: 'all', label: 'Tất cả thẻ', glyph: '◈' },
+  { key: 'note', label: 'Sổ ghi chú', glyph: '§' },
+  { key: 'todo', label: 'Danh sách việc', glyph: '○' },
+  { key: 'schedule', label: 'Thời gian biểu', glyph: '◷' },
+  { key: 'counter', label: 'Theo dõi mục tiêu', glyph: '№' },
+  { key: 'links', label: 'Trang web hay dùng', glyph: '⌁' }
 ];
 
 function isMobileViewport() {
@@ -136,7 +136,7 @@ function handleDeleteBlock(blockId) {
 function handleDeletePage(pageId) {
   const st = getState();
   if (st.pages.length <= 1) {
-    showToast('Cần giữ lại ít nhất 1 trang không gian.');
+    showToast('Cần giữ lại ít nhất 1 trang.');
     return;
   }
   const removed = removePage(pageId);
@@ -235,14 +235,14 @@ function openAddBlockMenu(anchorEl) {
   openMenuPopover(
     anchorEl,
     [
-      { type: 'label', label: 'Thêm khối vào trang' },
+      { type: 'label', label: 'Chọn loại thẻ muốn tạo' },
       ...WIDGET_META.map((m) => ({
         label: m.name,
         icon: m.glyph,
         onClick: () => addBlock(m.type)
       }))
     ],
-    { align: 'end', ariaLabel: 'Thêm khối mới' }
+    { align: 'end', ariaLabel: 'Tạo thẻ mới' }
   );
 }
 
@@ -255,20 +255,20 @@ function openCommandPalette() {
   const baseCommands = [
     ...WIDGET_META.map((m) => ({
       glyph: m.glyph,
-      label: `Thêm ${m.name}`,
-      group: 'Tạo khối',
+      label: `Tạo ${m.name}`,
+      group: 'Tạo thẻ',
       run: () => addBlock(m.type)
     })),
     {
       glyph: '◇',
-      label: 'Tạo trang không gian mới',
-      group: 'Trang',
+      label: 'Tạo trang mới',
+      group: 'Trang của tôi',
       run: () => addPage('Trang mới', '◇')
     },
     ...st.pages.map((p) => ({
       glyph: p.icon && !p.icon.startsWith('svg:') ? p.icon : '◇',
       label: `Mở trang: ${p.title}`,
-      group: 'Trang',
+      group: 'Trang của tôi',
       run: () => {
         selectPage(p.id);
         closeMobileDrawer();
@@ -276,14 +276,14 @@ function openCommandPalette() {
     })),
     ...THEMES.map((t) => ({
       glyph: '◈',
-      label: `Bảng màu: ${t.name}`,
+      label: `Màu giao diện: ${t.name}`,
       group: 'Giao diện',
       run: () => setTheme(t.id)
     })),
     ...blocks.map((b) => ({
       glyph: b.icon && !b.icon.startsWith('svg:') ? b.icon : '◇',
       label: `Đi tới: ${b.title}`,
-      group: 'Khối hiện có',
+      group: 'Thẻ đang có',
       run: () => {
         const card = pageHost?.querySelector(`[data-block-id="${b.id}"]`);
         if (card) {
@@ -302,21 +302,21 @@ function openCommandPalette() {
     {
       glyph: '↶',
       label: 'Hoàn tác thao tác gần nhất',
-      group: 'Hệ thống',
+      group: 'Khác',
       run: () => {
         if (!undo()) showToast('Không có thao tác nào để hoàn tác.');
       }
     },
     {
       glyph: '⌘',
-      label: 'Che màn hình riêng tư (Alt+L)',
+      label: 'Khóa màn hình (Alt+L)',
       group: 'Bảo mật',
       run: () => togglePrivacyLock(true)
     },
     {
       glyph: '⚙',
-      label: 'Mở Cài đặt & Bảo mật',
-      group: 'Hệ thống',
+      label: 'Mở Cài đặt & Sao lưu',
+      group: 'Khác',
       run: openSettingsModal
     }
   ];
@@ -324,8 +324,8 @@ function openCommandPalette() {
   const searchInput = el('input', {
     type: 'text',
     className: 'lo-palette-input',
-    placeholder: 'Tìm lệnh, tạo khối, chuyển trang hoặc đổi màu...',
-    'aria-label': 'Tìm lệnh nhanh'
+    placeholder: 'Tìm nhanh thẻ, trang, lệnh hoặc đổi màu giao diện...',
+    'aria-label': 'Tìm nhanh'
   });
 
   const listEl = el('div', { className: 'lo-palette-list' });
@@ -390,7 +390,7 @@ function openCommandPalette() {
       if (e.target === backdrop) closeModal();
     }
   }, [
-    el('div', { className: 'lo-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Bảng lệnh nhanh' }, [
+    el('div', { className: 'lo-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Tìm nhanh' }, [
       el('div', { className: 'lo-palette-search' }, [
         createUiIcon('search'),
         searchInput,
@@ -437,7 +437,7 @@ function openSettingsModal() {
 
   const nightSelect = el('select', {
     className: 'lo-input',
-    'aria-label': 'Bảng màu ban đêm',
+    'aria-label': 'Màu giao diện buổi tối',
     onChange: () => updateSettings({ nightTheme: nightSelect.value })
   }, [
     el('option', { value: 'warm-wood', text: 'Đêm gỗ ấm', selected: st.nightTheme === 'warm-wood' }),
@@ -469,7 +469,7 @@ function openSettingsModal() {
   const keyInput = el('input', {
     type: 'password',
     className: 'lo-input',
-    placeholder: 'Chỉ giữ trong RAM phiên này (tùy chọn)',
+    placeholder: 'Chỉ giữ trong tab đang mở (tự xóa khi đóng)',
     value: aiCfg.sessionKey,
     autocomplete: 'off'
   });
@@ -479,7 +479,7 @@ function openSettingsModal() {
   const backupPassInput = el('input', {
     type: 'password',
     className: 'lo-input',
-    placeholder: 'Mật khẩu mã hóa (tối thiểu 4 ký tự)',
+    placeholder: 'Nhập mật khẩu bảo vệ (tối thiểu 4 ký tự)',
     autocomplete: 'new-password'
   });
   const backupStatus = el('div', { className: 'lo-section-desc' });
@@ -518,7 +518,7 @@ function openSettingsModal() {
   const wipeInitBtn = el('button', {
     type: 'button',
     className: 'lo-btn lo-btn-danger',
-    text: 'Xóa sạch dữ liệu thiết bị',
+    text: 'Xóa toàn bộ dữ liệu trên máy này',
     onClick: () => {
       wipeInitBtn.hidden = true;
       dangerConfirmWrap.hidden = false;
@@ -534,7 +534,7 @@ function openSettingsModal() {
       resetWorkspaceEmpty();
       if (aiModeNode) aiModeNode.textContent = getAiModeLabel();
       closeModal();
-      showToast('Đã xóa sạch toàn bộ dữ liệu trên thiết bị này.');
+      showToast('Đã xóa sạch toàn bộ dữ liệu trên máy này.');
     }
   }));
   dangerConfirmWrap.appendChild(el('button', {
@@ -547,44 +547,44 @@ function openSettingsModal() {
     }
   }));
 
-  openModalShell('Cài đặt & Bảo mật', [
+  openModalShell('Cài đặt & Sao lưu', [
     el('section', { className: 'lo-section' }, [
-      el('div', { className: 'lo-section-title', text: 'Giao diện & Nhịp ngày đêm' }),
+      el('div', { className: 'lo-section-title', text: 'Giao diện & Giờ tối' }),
       el('div', { className: 'lo-field-row' }, [
         el('div', null, [
-          el('div', { className: 'lo-label', text: 'Tự chuyển sang giao diện tối (19:00–06:00)' }),
+          el('div', { className: 'lo-label', text: 'Tự chuyển sang màu tối (19:00–06:00)' }),
           el('div', { className: 'lo-section-desc', text: 'Đổi sắc độ dịu mắt vào buổi tối theo giờ máy.' })
         ]),
         autoNightToggle
       ]),
       el('div', { className: 'lo-field-stack' }, [
-        el('label', { className: 'lo-label', text: 'Bảng màu buổi tối' }),
+        el('label', { className: 'lo-label', text: 'Màu giao diện buổi tối' }),
         nightSelect
       ])
     ]),
     el('section', { className: 'lo-section' }, [
       el('div', { className: 'lo-section-title', text: 'Trợ lý "Gemini con" & Quyền riêng tư' }),
-      el('div', { className: 'lo-security-note', text: 'Mặc định chạy cục bộ 100% (không gửi dữ liệu ra mạng). Khóa phiên chỉ lưu trong RAM tab hiện tại và tự xóa khi đóng trình duyệt.' }),
+      el('div', { className: 'lo-security-note', text: 'Mặc định chạy ngay trên máy (không gửi dữ liệu ra mạng). Khóa kết nối tạm chỉ giữ trong tab đang mở và tự xóa khi đóng trình duyệt.' }),
       el('div', { className: 'lo-field-row' }, [
         el('div', null, [
-          el('div', { className: 'lo-label', text: 'Chế độ riêng tư tối đa' }),
-          el('div', { className: 'lo-section-desc', text: 'Không đính kèm nội dung các thẻ đang có khi gọi AI.' })
+          el('div', { className: 'lo-label', text: 'Bảo mật tối đa khi dùng trợ lý' }),
+          el('div', { className: 'lo-section-desc', text: 'Không gửi kèm nội dung các thẻ đang có lên mạng.' })
         ]),
         strictToggle
       ]),
-      el('div', { className: 'lo-field-stack' }, [el('label', { className: 'lo-label', text: 'Proxy URL (Khuyến nghị — không lộ API key)' }), proxyInput]),
-      el('div', { className: 'lo-field-stack' }, [el('label', { className: 'lo-label', text: 'Hoặc API key tạm thời (chỉ sessionStorage)' }), keyInput]),
+      el('div', { className: 'lo-field-stack' }, [el('label', { className: 'lo-label', text: 'Địa chỉ máy chủ AI trung gian (Khuyến nghị — không lộ khóa)' }), proxyInput]),
+      el('div', { className: 'lo-field-stack' }, [el('label', { className: 'lo-label', text: 'Hoặc mã API tạm thời (tự xóa khi đóng tab)' }), keyInput]),
       el('div', { className: 'lo-btn-row' }, [
         el('button', {
           type: 'button',
           className: 'lo-btn lo-btn-primary',
-          text: 'Lưu cấu hình phiên',
+          text: 'Lưu cho phiên này',
           onClick: () => {
             try {
               saveAiConfig({ proxyUrl: proxyInput.value, sessionKey: keyInput.value });
               const label = getAiModeLabel();
               aiStatusNote.style.color = 'var(--lo-accent)';
-              aiStatusNote.textContent = `Đã lưu cho phiên hiện tại: ${label}.`;
+              aiStatusNote.textContent = `Đã lưu cho tab hiện tại: ${label}.`;
               if (aiModeNode) aiModeNode.textContent = label;
             } catch (err) {
               aiStatusNote.style.color = 'var(--lo-danger)';
@@ -595,13 +595,13 @@ function openSettingsModal() {
         el('button', {
           type: 'button',
           className: 'lo-btn lo-btn-soft',
-          text: 'Xóa khóa phiên',
+          text: 'Gỡ kết nối AI',
           onClick: () => {
             clearAiConfig();
             proxyInput.value = '';
             keyInput.value = '';
             aiStatusNote.style.color = '';
-            aiStatusNote.textContent = 'Đã xóa cấu hình phiên. Đang ở chế độ Cục bộ.';
+            aiStatusNote.textContent = 'Đã gỡ kết nối. Trợ lý đang chạy trên máy.';
             if (aiModeNode) aiModeNode.textContent = getAiModeLabel();
           }
         })
@@ -609,20 +609,20 @@ function openSettingsModal() {
       aiStatusNote
     ]),
     el('section', { className: 'lo-section' }, [
-      el('div', { className: 'lo-section-title', text: 'Sao lưu & Khôi phục an toàn' }),
-      el('div', { className: 'lo-section-desc', text: 'Tệp sao lưu mã hóa dùng AES-GCM 256-bit (PBKDF2 210.000 vòng) trực tiếp trên trình duyệt.' }),
-      el('div', { className: 'lo-field-stack' }, [el('label', { className: 'lo-label', text: 'Mật khẩu mã hóa / giải mã tệp' }), backupPassInput]),
+      el('div', { className: 'lo-section-title', text: 'Sao lưu & Khôi phục dữ liệu' }),
+      el('div', { className: 'lo-section-desc', text: 'Tệp có mật khẩu được mã hóa an toàn ngay trên trình duyệt trước khi tải về máy.' }),
+      el('div', { className: 'lo-field-stack' }, [el('label', { className: 'lo-label', text: 'Mật khẩu bảo vệ bản sao lưu' }), backupPassInput]),
       el('div', { className: 'lo-btn-row' }, [
         el('button', {
           type: 'button',
           className: 'lo-btn lo-btn-soft',
-          text: 'Xuất JSON mã hóa',
+          text: 'Tải bản sao lưu có mật khẩu',
           onClick: async () => {
             try {
               const env = await encryptBackupData(getState(), backupPassInput.value);
               triggerDownloadJson(env, `lifeos-encrypted-${new Date().toISOString().slice(0, 10)}.json`);
               backupStatus.style.color = 'var(--lo-accent)';
-              backupStatus.textContent = 'Đã tải tệp sao lưu mã hóa AES-GCM.';
+              backupStatus.textContent = 'Đã tải bản sao lưu có mật khẩu.';
             } catch (err) {
               backupStatus.style.color = 'var(--lo-danger)';
               backupStatus.textContent = err.message;
@@ -632,17 +632,17 @@ function openSettingsModal() {
         el('button', {
           type: 'button',
           className: 'lo-btn lo-btn-soft',
-          text: 'Xuất JSON thường',
+          text: 'Tải bản sao lưu thường',
           onClick: () => {
             triggerDownloadJson(getState(), `lifeos-backup-${new Date().toISOString().slice(0, 10)}.json`);
             backupStatus.style.color = 'var(--lo-ink-secondary)';
-            backupStatus.textContent = 'Đã tải tệp JSON thường (hãy bảo quản riêng tư).';
+            backupStatus.textContent = 'Đã tải bản sao lưu thường (hãy cất giữ riêng tư).';
           }
         }),
         el('button', {
           type: 'button',
           className: 'lo-btn lo-btn-soft',
-          text: 'Nhập tệp JSON',
+          text: 'Khôi phục từ tệp sao lưu',
           onClick: () => fileInput.click()
         }),
         fileInput
@@ -650,8 +650,8 @@ function openSettingsModal() {
       backupStatus
     ]),
     el('section', { className: 'lo-section' }, [
-      el('div', { className: 'lo-section-title', text: 'Đăng xuất thiết bị lạ' }),
-      el('div', { className: 'lo-section-desc', text: 'Xóa sạch mọi trang, thẻ, cấu hình phiên, cache cục bộ và đưa web về khung trống ban đầu.' }),
+      el('div', { className: 'lo-section-title', text: 'Khi dùng máy lạ' }),
+      el('div', { className: 'lo-section-desc', text: 'Xóa sạch mọi trang, thẻ và bộ nhớ tạm để đưa giao diện về khung trống ban đầu.' }),
       el('div', { className: 'lo-btn-row' }, [wipeInitBtn, dangerConfirmWrap])
     ])
   ]);
@@ -663,14 +663,14 @@ function togglePrivacyLock(forceState) {
     closeActivePopover();
     closeModal();
     if (!privacyOverlay) {
-      privacyOverlay = el('div', { className: 'lo-privacy-shield', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Màn hình riêng tư' }, [
+      privacyOverlay = el('div', { className: 'lo-privacy-shield', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Màn hình đang khóa' }, [
         el('div', { className: 'lo-privacy-glyph', text: '◇', 'aria-hidden': 'true' }),
-        el('div', { className: 'lo-privacy-title', text: 'Không gian đang được che tạm' }),
-        el('div', { className: 'lo-privacy-sub', text: 'Dữ liệu cá nhân của bạn được ẩn khi rời bàn. Nhấn mở lại hoặc phím Alt+L.' }),
+        el('div', { className: 'lo-privacy-title', text: 'Màn hình đang được khóa tạm' }),
+        el('div', { className: 'lo-privacy-sub', text: 'Nội dung của bạn được ẩn đi khi rời bàn. Bấm nút bên dưới hoặc nhấn Alt+L để mở lại.' }),
         el('button', {
           type: 'button',
           className: 'lo-btn lo-btn-primary',
-          text: 'Mở lại không gian',
+          text: 'Mở khóa màn hình',
           onClick: () => togglePrivacyLock(false)
         })
       ]);
@@ -782,7 +782,7 @@ function buildAppShell() {
   sbLensHost = el('div', { className: 'lo-sb-group' });
   sbSwatchHost = el('div', { className: 'lo-swatch-dots' });
 
-  const sidebar = el('aside', { className: 'lo-sidebar', 'aria-label': 'Thanh điều hướng không gian' }, [
+  const sidebar = el('aside', { className: 'lo-sidebar', 'aria-label': 'Thanh điều hướng' }, [
     el('div', { className: 'lo-sb-brand' }, [
       el('div', { className: 'lo-sb-mark' }, [
         el('span', { className: 'lo-sb-diamond', text: '◈', 'aria-hidden': 'true' }),
@@ -798,7 +798,7 @@ function buildAppShell() {
     el('div', { className: 'lo-sb-scroll' }, [
       el('div', null, [
         el('div', { className: 'lo-sb-head' }, [
-          el('span', { className: 'lo-sb-label', text: 'Không gian' }),
+          el('span', { className: 'lo-sb-label', text: 'Trang của tôi' }),
           el('button', {
             type: 'button',
             className: 'lo-sb-mini-add',
@@ -814,30 +814,30 @@ function buildAppShell() {
       ]),
       el('div', null, [
         el('div', { className: 'lo-sb-head' }, [
-          el('span', { className: 'lo-sb-label', text: 'Góc nhìn' })
+          el('span', { className: 'lo-sb-label', text: 'Lọc theo loại' })
         ]),
         sbLensHost
       ])
     ]),
     el('div', { className: 'lo-sb-foot' }, [
       el('div', { className: 'lo-swatch-bar' }, [
-        el('span', { className: 'lo-swatch-title', text: 'Bảng màu' }),
+        el('span', { className: 'lo-swatch-title', text: 'Màu giao diện' }),
         sbSwatchHost
       ]),
       el('div', { className: 'lo-sb-foot-actions' }, [
         el('button', {
           type: 'button',
           className: 'lo-sb-foot-btn',
-          title: 'Che màn hình riêng tư (Alt+L)',
+          title: 'Khóa màn hình (Alt+L)',
           onClick: () => {
             closeMobileDrawer();
             togglePrivacyLock(true);
           }
-        }, [createUiIcon('lock'), el('span', { text: 'Che tạm' })]),
+        }, [createUiIcon('lock'), el('span', { text: 'Khóa màn hình' })]),
         el('button', {
           type: 'button',
           className: 'lo-sb-foot-btn',
-          title: 'Cài đặt & Bảo mật',
+          title: 'Cài đặt & Sao lưu',
           onClick: () => {
             closeMobileDrawer();
             openSettingsModal();
@@ -853,15 +853,15 @@ function buildAppShell() {
   layoutGridBtn = el('button', {
     type: 'button',
     className: 'lo-seg-btn',
-    title: 'Dạng lưới Bento',
-    'aria-label': 'Chế độ lưới Bento',
+    title: 'Chia 2 cột',
+    'aria-label': 'Chia 2 cột',
     onClick: () => setLayoutMode('grid')
   }, [createUiIcon('grid')]);
   layoutStackBtn = el('button', {
     type: 'button',
     className: 'lo-seg-btn',
-    title: 'Dạng trang dọc',
-    'aria-label': 'Chế độ trang dọc',
+    title: 'Xếp 1 cột dọc',
+    'aria-label': 'Xếp 1 cột dọc',
     onClick: () => setLayoutMode('stack')
   }, [createUiIcon('stack')]);
 
@@ -869,7 +869,7 @@ function buildAppShell() {
     type: 'button',
     className: 'lo-ghost-btn lo-ghost-add',
     onClick: () => openAddBlockMenu(addBlockBtn)
-  }, [createUiIcon('plus'), el('span', { text: 'Thêm khối' })]);
+  }, [createUiIcon('plus'), el('span', { text: 'Tạo thẻ' })]);
 
   const topbar = el('header', { className: 'lo-topbar' }, [
     el('div', { className: 'lo-topbar-left' }, [
@@ -881,7 +881,7 @@ function buildAppShell() {
         onClick: handleToggleSidebar
       }, [createUiIcon('sidebar')]),
       el('div', { className: 'lo-crumb' }, [
-        el('span', { className: 'lo-crumb-root', text: 'Không gian' }),
+        el('span', { className: 'lo-crumb-root', text: 'Trang của tôi' }),
         el('span', { className: 'lo-crumb-sep', text: '/', 'aria-hidden': 'true' }),
         crumbTitleNode
       ])
@@ -895,12 +895,13 @@ function buildAppShell() {
       el('button', {
         type: 'button',
         className: 'lo-ghost-btn',
-        title: 'Bảng lệnh nhanh (Ctrl+K)',
-        'aria-label': 'Mở bảng lệnh nhanh',
+        title: 'Tìm nhanh (Ctrl+K)',
+        'aria-label': 'Tìm nhanh',
         onClick: openCommandPalette
       }, [
         createUiIcon('search'),
-        el('span', { className: 'lo-kbd lo-hide-sm', text: '⌘K' })
+        el('span', { className: 'lo-hide-sm', text: 'Tìm nhanh' }),
+        el('span', { className: 'lo-kbd lo-hide-sm', text: 'Ctrl+K' })
       ])
     ])
   ]);
@@ -912,8 +913,8 @@ function buildAppShell() {
   aiInputEl = el('input', {
     type: 'text',
     className: 'lo-ai-input',
-    placeholder: 'Nhắn lệnh tiếng Việt cho Gemini con...',
-    'aria-label': 'Thanh lệnh trợ lý Gemini con'
+    placeholder: 'Gõ lệnh tạo nhanh (VD: danh sách việc: đọc tài liệu, tập thể dục)...',
+    'aria-label': 'Ô nhập yêu cầu trợ lý'
   });
   aiSendBtn = el('button', {
     type: 'submit',
@@ -1018,7 +1019,7 @@ function renderPage(st, meta = {}) {
       el('h1', { className: 'sr-only', text: `LifeOS — ${page.title}` }),
       heroDateNode,
       el('span', { text: '·' }),
-      el('span', { text: 'Lưu cục bộ' })
+      el('span', { text: 'Tự lưu trên máy' })
     ]),
     el('div', { className: 'lo-hero-row' }, [pageIconBtn, pageTitleInput])
   ]);
@@ -1047,8 +1048,8 @@ function renderPage(st, meta = {}) {
         el('p', {
           className: 'lo-empty-lead',
           text: isFiltered
-            ? 'Trang này chưa có khối nào thuộc mục đang lọc.'
-            : 'Trang giấy này đang trống. Thêm một khối bên dưới để bắt đầu, hoặc nhắn lệnh tự nhiên vào thanh Gemini con.'
+            ? 'Trang này chưa có thẻ nào thuộc loại đang lọc.'
+            : 'Trang này đang trống. Bấm chọn một công cụ bên dưới để tạo thẻ đầu tiên, hoặc gõ yêu cầu vào ô trợ lý ở cuối màn hình.'
         }),
         el('div', { className: 'lo-empty-list' },
           (isFiltered ? WIDGET_META.filter((m) => m.type === filter) : WIDGET_META).map((m) =>
@@ -1062,7 +1063,7 @@ function renderPage(st, meta = {}) {
                 el('div', { className: 'lo-empty-row-name', text: m.name }),
                 el('div', { className: 'lo-empty-row-desc', text: m.desc })
               ]),
-              el('span', { className: 'lo-empty-row-plus', text: '+ Thêm', 'aria-hidden': 'true' })
+              el('span', { className: 'lo-empty-row-plus', text: '+ Tạo thẻ', 'aria-hidden': 'true' })
             ])
           )
         )

@@ -51,7 +51,7 @@ export function renderLinksWidget(block) {
       el('button', {
         type: 'button',
         className: 'lo-ghost-add-row',
-        text: '+ Thêm liên kết...',
+        text: '+ Thêm trang web...',
         onClick: showComposer
       })
     );
@@ -61,21 +61,21 @@ export function renderLinksWidget(block) {
     const labelInput = el('input', {
       type: 'text',
       className: 'lo-ghost-input',
-      placeholder: 'Tên hiển thị',
-      'aria-label': 'Tên liên kết'
+      placeholder: 'Tên trang web',
+      'aria-label': 'Tên trang web'
     });
     const urlInput = el('input', {
       type: 'text',
       className: 'lo-ghost-input',
-      placeholder: 'https://...',
-      'aria-label': 'Đường dẫn URL'
+      placeholder: 'Địa chỉ trang web (https://...)',
+      'aria-label': 'Địa chỉ trang web'
     });
     urlInput.style.flexBasis = '100%';
 
     const warnNode = el('div', {
       className: 'lo-inline-warn',
       hidden: true,
-      text: 'Chỉ chấp nhận liên kết http://, https:// hoặc mailto: hợp lệ.'
+      text: 'Chỉ chấp nhận đường dẫn http://, https:// hoặc mailto: hợp lệ.'
     });
 
     const form = el('form', {

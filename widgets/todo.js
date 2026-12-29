@@ -56,7 +56,7 @@ export function renderTodoWidget(block) {
       el('button', {
         type: 'button',
         className: 'lo-ghost-add-row',
-        text: '+ Thêm việc...',
+        text: '+ Thêm việc cần làm...',
         onClick: () => showComposer(true)
       })
     );
@@ -119,7 +119,7 @@ export function renderTodoWidget(block) {
 
   const menuExtras = doneCount > 0 ? [
     {
-      label: `Dọn ${doneCount} mục đã xong`,
+      label: `Xóa ${doneCount} việc đã xong`,
       icon: 'ui:checkCircle',
       onClick: () => {
         updateBlock(block.id, (blk) => {
