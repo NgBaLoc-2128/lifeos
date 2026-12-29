@@ -4,8 +4,8 @@
 [data-theme="sand-moss"] {
   --lo-canvas-bg: #EFECE6;
   --lo-sheet-bg: #F7F5F0;
-  --lo-card-bg: #FCFBF8;
-  --lo-card-hover: #FFFEFC;
+  --lo-card-bg: #FEFDFA;
+  --lo-card-hover: #FFFFFD;
   --lo-popover-bg: rgba(252, 251, 248, 0.96);
   --lo-float-bg: rgba(252, 251, 248, 0.84);
   --lo-fill-subtle: rgba(28, 32, 27, 0.045);
@@ -22,7 +22,7 @@
   --lo-danger: #B3423A;
   --lo-danger-soft: rgba(179, 66, 58, 0.1);
   --lo-sheet-shadow: 0 1px 2px rgba(28, 32, 27, 0.04), 0 10px 30px -18px rgba(28, 32, 27, 0.14);
-  --lo-card-shadow: 0 1px 2px rgba(28, 32, 27, 0.035), 0 6px 18px -12px rgba(28, 32, 27, 0.1);
+  --lo-card-shadow: 0 1px 2px rgba(28, 32, 27, 0.05), 0 8px 22px -12px rgba(28, 32, 27, 0.15);
   --lo-float-shadow: 0 12px 34px -10px rgba(28, 32, 27, 0.18), 0 2px 6px rgba(28, 32, 27, 0.06);
   --lo-pop-shadow: 0 18px 46px -12px rgba(28, 32, 27, 0.22), 0 2px 8px rgba(28, 32, 27, 0.07);
   --lo-backdrop: rgba(28, 32, 27, 0.26);
@@ -33,7 +33,7 @@
 [data-theme="smoke-blue"] {
   --lo-canvas-bg: #E7EDF2;
   --lo-sheet-bg: #F2F6FA;
-  --lo-card-bg: #F9FBFD;
+  --lo-card-bg: #FDFEFF;
   --lo-card-hover: #FFFFFF;
   --lo-popover-bg: rgba(249, 251, 253, 0.96);
   --lo-float-bg: rgba(249, 251, 253, 0.85);
@@ -51,7 +51,7 @@
   --lo-danger: #B4444E;
   --lo-danger-soft: rgba(180, 68, 78, 0.1);
   --lo-sheet-shadow: 0 1px 2px rgba(21, 32, 43, 0.04), 0 10px 30px -18px rgba(21, 32, 43, 0.14);
-  --lo-card-shadow: 0 1px 2px rgba(21, 32, 43, 0.035), 0 6px 18px -12px rgba(21, 32, 43, 0.1);
+  --lo-card-shadow: 0 1px 2px rgba(21, 32, 43, 0.05), 0 8px 22px -12px rgba(21, 32, 43, 0.15);
   --lo-float-shadow: 0 12px 34px -10px rgba(21, 32, 43, 0.18), 0 2px 6px rgba(21, 32, 43, 0.06);
   --lo-pop-shadow: 0 18px 46px -12px rgba(21, 32, 43, 0.22), 0 2px 8px rgba(21, 32, 43, 0.07);
   --lo-backdrop: rgba(21, 32, 43, 0.26);
@@ -736,77 +736,129 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   color: var(--lo-ink-secondary);
 }
 
-/* Editorial Left-Aligned Empty State */
+/* Empty State — Elevated Tool Tiles */
 .lo-empty {
   display: flex;
   flex-direction: column;
   gap: 18px;
   padding: 8px 0 24px;
-  max-width: 560px;
+  max-width: 920px;
 }
 
 .lo-empty-lead {
   font-size: 0.92rem;
   color: var(--lo-ink-secondary);
   line-height: 1.6;
+  max-width: 600px;
 }
 
 .lo-empty-list {
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--lo-border);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
 }
 
 .lo-empty-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 13px 10px;
-  border-bottom: 1px solid var(--lo-border);
-  text-align: left;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "glyph main"
+    "glyph plus";
+  align-items: start;
+  column-gap: 14px;
+  row-gap: 12px;
+  padding: 16px 16px 14px;
   width: 100%;
-  border-radius: 0;
+  text-align: left;
+  background: var(--lo-card-bg);
+  border: 1px solid var(--lo-border-strong);
+  border-radius: 16px;
+  box-shadow: var(--lo-card-shadow), inset 0 1px 0 var(--lo-specular);
+  overflow: hidden;
+}
+
+.lo-empty-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: var(--lo-accent);
+  opacity: 0;
+  transition: opacity 160ms ease;
 }
 
 .lo-empty-row:hover {
-  background: var(--lo-fill-subtle);
+  background: var(--lo-card-hover);
+  border-color: color-mix(in srgb, var(--lo-accent) 40%, var(--lo-border-strong));
+  box-shadow: var(--lo-float-shadow), inset 0 1px 0 var(--lo-specular);
+  transform: translateY(-2px);
+}
+
+.lo-empty-row:hover::before { opacity: 1; }
+.lo-empty-row:active { transform: scale(0.97); }
+
+.lo-empty-row:focus-visible {
+  outline: 2px solid var(--lo-accent);
+  outline-offset: 2px;
 }
 
 .lo-empty-row-glyph {
-  width: 24px;
-  text-align: center;
+  grid-area: glyph;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--lo-accent-soft);
   color: var(--lo-accent);
-  font-size: 1.05rem;
+  font-size: 1.2rem;
   line-height: 1;
   flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lo-accent) 18%, transparent);
 }
 
 .lo-empty-row-main {
-  flex: 1;
+  grid-area: main;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .lo-empty-row-name {
-  font-size: 0.9rem;
-  font-weight: 550;
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: -0.012em;
   color: var(--lo-ink);
 }
 
 .lo-empty-row-desc {
   font-size: 0.79rem;
+  line-height: 1.45;
   color: var(--lo-ink-muted);
 }
 
 .lo-empty-row-plus {
-  color: var(--lo-ink-muted);
-  font-size: 0.85rem;
-  opacity: 0;
-  flex-shrink: 0;
+  grid-area: plus;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 99px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--lo-accent);
+  background: var(--lo-accent-soft);
+  transition: background-color 150ms ease, color 150ms ease;
 }
 
 .lo-empty-row:hover .lo-empty-row-plus {
-  opacity: 1;
-  color: var(--lo-accent);
+  background: var(--lo-accent);
+  color: var(--lo-accent-ink);
 }
 
 /* =========================================================
@@ -829,13 +881,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-card {
   grid-column: span 6;
   background: var(--lo-card-bg);
-  border: 1px solid var(--lo-border);
+  border: 1px solid var(--lo-border-strong);
   border-radius: 16px;
   padding: 16px 18px 14px;
   box-shadow: var(--lo-card-shadow), inset 0 1px 0 var(--lo-specular);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
   position: relative;
 }
@@ -853,38 +905,47 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .lo-card:hover {
   background: var(--lo-card-hover);
-  border-color: var(--lo-border-strong);
+  border-color: color-mix(in srgb, var(--lo-accent) 28%, var(--lo-border-strong));
+  box-shadow: var(--lo-float-shadow), inset 0 1px 0 var(--lo-specular);
+  transform: translateY(-1px);
+}
+
+.lo-card:focus-within {
+  border-color: color-mix(in srgb, var(--lo-accent) 45%, var(--lo-border-strong));
 }
 
 .lo-card-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--lo-border);
 }
 
-/* Flat editorial icon — no chunky filled square */
+/* Accent-tinted icon chip — clear tool identity without loud color */
 .lo-card-icon-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: transparent;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--lo-accent-soft);
   color: var(--lo-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lo-accent) 16%, transparent);
 }
 
 .lo-card-icon-btn:hover {
-  background: var(--lo-fill-subtle);
+  background: color-mix(in srgb, var(--lo-accent) 22%, transparent);
 }
 
 .lo-card-icon-btn svg {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 
 .lo-card-title {
@@ -895,9 +956,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   border-radius: 6px;
   padding: 2px 4px;
   margin-left: -2px;
-  font-size: 0.92rem;
-  font-weight: 600;
-  letter-spacing: -0.014em;
+  font-size: 0.96rem;
+  font-weight: 650;
+  letter-spacing: -0.016em;
   color: var(--lo-ink);
   text-overflow: ellipsis;
 }
@@ -1691,7 +1752,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     grid-column: span 1;
     padding: 14px 15px 12px;
   }
-  .lo-card-more, .lo-row-del, .lo-empty-row-plus { opacity: 0.72; }
+  .lo-card-more, .lo-row-del { opacity: 0.72; }
+  .lo-empty-list { grid-template-columns: 1fr; gap: 10px; }
+  .lo-empty-row { padding: 14px 14px 12px; column-gap: 12px; row-gap: 10px; }
+  .lo-empty-row-glyph { width: 38px; height: 38px; font-size: 1.1rem; }
+  .lo-card:hover { transform: none; }
   .lo-dock { bottom: 12px; padding: 0 12px; }
   .lo-ai-bar { height: 44px; }
   .lo-toast-wrap { top: 12px; right: 12px; }
