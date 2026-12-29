@@ -1,123 +1,65 @@
-/* LifeOS v2 Design System — Craft × Things 3 × Apple UI */
-/* 3-Tier Luminance Hierarchy: Canvas Frame -> Elevated Sheet -> Paper Card */
+/* LifeOS v3 Design System — Linear Calmer Interface × Amie × Craft × Things 3 */
+/* 2 Signature Modes: Ban Ngày (sand-moss) & Ban Đêm (warm-wood) */
 
 [data-theme="sand-moss"] {
-  --lo-canvas-bg: #EFECE6;
-  --lo-sheet-bg: #F7F5F0;
+  --lo-canvas-bg: #ECE9E1;
+  --lo-sheet-bg: #F6F4EE;
   --lo-card-bg: #FEFDFA;
-  --lo-card-hover: #FFFFFD;
-  --lo-popover-bg: rgba(252, 251, 248, 0.96);
-  --lo-float-bg: rgba(252, 251, 248, 0.84);
-  --lo-fill-subtle: rgba(28, 32, 27, 0.045);
-  --lo-fill-hover: rgba(28, 32, 27, 0.075);
-  --lo-ink: #1C201B;
-  --lo-ink-secondary: #565C53;
-  --lo-ink-muted: #82887E;
-  --lo-border: rgba(28, 32, 27, 0.075);
-  --lo-border-strong: rgba(28, 32, 27, 0.14);
-  --lo-specular: rgba(255, 255, 255, 0.78);
+  --lo-card-hover: #FFFFFF;
+  --lo-popover-bg: rgba(253, 252, 249, 0.96);
+  --lo-float-bg: rgba(253, 252, 249, 0.88);
+  --lo-fill-subtle: rgba(28, 32, 27, 0.042);
+  --lo-fill-hover: rgba(28, 32, 27, 0.072);
+  --lo-ink: #1B1F1A;
+  --lo-ink-secondary: #585E55;
+  --lo-ink-muted: #7E847A;
+  --lo-border: rgba(28, 32, 27, 0.058);
+  --lo-border-strong: rgba(28, 32, 27, 0.115);
+  --lo-specular: rgba(255, 255, 255, 0.82);
   --lo-accent: #3D5E47;
-  --lo-accent-soft: rgba(61, 94, 71, 0.11);
+  --lo-accent-soft: rgba(61, 94, 71, 0.105);
   --lo-accent-ink: #F8F7F3;
   --lo-danger: #B3423A;
   --lo-danger-soft: rgba(179, 66, 58, 0.1);
-  --lo-sheet-shadow: 0 1px 2px rgba(28, 32, 27, 0.04), 0 10px 30px -18px rgba(28, 32, 27, 0.14);
-  --lo-card-shadow: 0 1px 2px rgba(28, 32, 27, 0.05), 0 8px 22px -12px rgba(28, 32, 27, 0.15);
-  --lo-float-shadow: 0 12px 34px -10px rgba(28, 32, 27, 0.18), 0 2px 6px rgba(28, 32, 27, 0.06);
-  --lo-pop-shadow: 0 18px 46px -12px rgba(28, 32, 27, 0.22), 0 2px 8px rgba(28, 32, 27, 0.07);
-  --lo-backdrop: rgba(28, 32, 27, 0.26);
-  --lo-grain-opacity: 0.02;
-  color-scheme: light;
-}
-
-[data-theme="smoke-blue"] {
-  --lo-canvas-bg: #E7EDF2;
-  --lo-sheet-bg: #F2F6FA;
-  --lo-card-bg: #FDFEFF;
-  --lo-card-hover: #FFFFFF;
-  --lo-popover-bg: rgba(249, 251, 253, 0.96);
-  --lo-float-bg: rgba(249, 251, 253, 0.85);
-  --lo-fill-subtle: rgba(21, 32, 43, 0.045);
-  --lo-fill-hover: rgba(21, 32, 43, 0.075);
-  --lo-ink: #15202B;
-  --lo-ink-secondary: #516173;
-  --lo-ink-muted: #7C8B9C;
-  --lo-border: rgba(21, 32, 43, 0.07);
-  --lo-border-strong: rgba(21, 32, 43, 0.13);
-  --lo-specular: rgba(255, 255, 255, 0.84);
-  --lo-accent: #2F6284;
-  --lo-accent-soft: rgba(47, 98, 132, 0.11);
-  --lo-accent-ink: #F6F9FC;
-  --lo-danger: #B4444E;
-  --lo-danger-soft: rgba(180, 68, 78, 0.1);
-  --lo-sheet-shadow: 0 1px 2px rgba(21, 32, 43, 0.04), 0 10px 30px -18px rgba(21, 32, 43, 0.14);
-  --lo-card-shadow: 0 1px 2px rgba(21, 32, 43, 0.05), 0 8px 22px -12px rgba(21, 32, 43, 0.15);
-  --lo-float-shadow: 0 12px 34px -10px rgba(21, 32, 43, 0.18), 0 2px 6px rgba(21, 32, 43, 0.06);
-  --lo-pop-shadow: 0 18px 46px -12px rgba(21, 32, 43, 0.22), 0 2px 8px rgba(21, 32, 43, 0.07);
-  --lo-backdrop: rgba(21, 32, 43, 0.26);
+  --lo-sheet-shadow: 0 1px 2px rgba(28, 32, 27, 0.03), 0 12px 32px -20px rgba(28, 32, 27, 0.12);
+  --lo-card-shadow: 0 1px 2px rgba(28, 32, 27, 0.035), 0 8px 24px -14px rgba(28, 32, 27, 0.1);
+  --lo-float-shadow: 0 12px 32px -12px rgba(28, 32, 27, 0.14), 0 2px 6px rgba(28, 32, 27, 0.045);
+  --lo-pop-shadow: 0 18px 46px -12px rgba(28, 32, 27, 0.2), 0 2px 8px rgba(28, 32, 27, 0.06);
+  --lo-backdrop: rgba(28, 32, 27, 0.24);
   --lo-grain-opacity: 0.016;
   color-scheme: light;
 }
 
 [data-theme="warm-wood"] {
-  --lo-canvas-bg: #141210;
-  --lo-sheet-bg: #1B1816;
+  --lo-canvas-bg: #13110F;
+  --lo-sheet-bg: #1A1715;
   --lo-card-bg: #231F1C;
   --lo-card-hover: #292420;
   --lo-popover-bg: rgba(38, 33, 30, 0.96);
-  --lo-float-bg: rgba(35, 31, 28, 0.86);
-  --lo-fill-subtle: rgba(240, 234, 225, 0.055);
-  --lo-fill-hover: rgba(240, 234, 225, 0.09);
-  --lo-ink: #F0EAE1;
-  --lo-ink-secondary: #A89E93;
-  --lo-ink-muted: #7F766C;
-  --lo-border: rgba(240, 234, 225, 0.075);
-  --lo-border-strong: rgba(240, 234, 225, 0.14);
-  --lo-specular: rgba(255, 244, 230, 0.055);
+  --lo-float-bg: rgba(35, 31, 28, 0.88);
+  --lo-fill-subtle: rgba(240, 234, 225, 0.052);
+  --lo-fill-hover: rgba(240, 234, 225, 0.088);
+  --lo-ink: #EFE9E0;
+  --lo-ink-secondary: #A69C91;
+  --lo-ink-muted: #82796F;
+  --lo-border: rgba(240, 234, 225, 0.062);
+  --lo-border-strong: rgba(240, 234, 225, 0.125);
+  --lo-specular: rgba(255, 244, 230, 0.05);
   --lo-accent: #D09B6E;
-  --lo-accent-soft: rgba(208, 155, 110, 0.15);
+  --lo-accent-soft: rgba(208, 155, 110, 0.145);
   --lo-accent-ink: #171412;
   --lo-danger: #DF7B72;
   --lo-danger-soft: rgba(223, 123, 114, 0.14);
-  --lo-sheet-shadow: 0 0 0 1px rgba(240, 234, 225, 0.055), 0 14px 36px -18px rgba(0, 0, 0, 0.7);
-  --lo-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 20px -14px rgba(0, 0, 0, 0.52);
-  --lo-float-shadow: 0 16px 42px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(240, 234, 225, 0.08);
+  --lo-sheet-shadow: 0 0 0 1px rgba(240, 234, 225, 0.048), 0 16px 38px -20px rgba(0, 0, 0, 0.68);
+  --lo-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 22px -14px rgba(0, 0, 0, 0.48);
+  --lo-float-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(240, 234, 225, 0.075);
   --lo-pop-shadow: 0 22px 54px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(240, 234, 225, 0.08);
-  --lo-backdrop: rgba(8, 6, 5, 0.6);
-  --lo-grain-opacity: 0.024;
+  --lo-backdrop: rgba(8, 6, 5, 0.58);
+  --lo-grain-opacity: 0.02;
   color-scheme: dark;
 }
 
-[data-theme="quiet-stone"] {
-  --lo-canvas-bg: #111315;
-  --lo-sheet-bg: #171A1D;
-  --lo-card-bg: #1F2327;
-  --lo-card-hover: #252A2F;
-  --lo-popover-bg: rgba(34, 38, 43, 0.96);
-  --lo-float-bg: rgba(31, 35, 39, 0.86);
-  --lo-fill-subtle: rgba(234, 236, 239, 0.055);
-  --lo-fill-hover: rgba(234, 236, 239, 0.09);
-  --lo-ink: #EAECEF;
-  --lo-ink-secondary: #98A1AC;
-  --lo-ink-muted: #76808B;
-  --lo-border: rgba(234, 236, 239, 0.07);
-  --lo-border-strong: rgba(234, 236, 239, 0.13);
-  --lo-specular: rgba(255, 255, 255, 0.05);
-  --lo-accent: #7BA69C;
-  --lo-accent-soft: rgba(123, 166, 156, 0.14);
-  --lo-accent-ink: #111514;
-  --lo-danger: #DA7B7B;
-  --lo-danger-soft: rgba(218, 123, 123, 0.14);
-  --lo-sheet-shadow: 0 0 0 1px rgba(234, 236, 239, 0.055), 0 14px 36px -18px rgba(0, 0, 0, 0.72);
-  --lo-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 20px -14px rgba(0, 0, 0, 0.55);
-  --lo-float-shadow: 0 16px 42px -12px rgba(0, 0, 0, 0.74), 0 0 0 1px rgba(234, 236, 239, 0.08);
-  --lo-pop-shadow: 0 22px 54px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(234, 236, 239, 0.08);
-  --lo-backdrop: rgba(6, 8, 10, 0.62);
-  --lo-grain-opacity: 0.018;
-  color-scheme: dark;
-}
-
-/* Base Reset & Typography */
+/* Base Reset & Typography (4px Rhythm, >=11px minimum) */
 *, *::before, *::after {
   box-sizing: border-box;
   margin: 0;
@@ -131,7 +73,7 @@ html, body {
   color: var(--lo-ink);
   font-family: "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow: hidden;
@@ -161,7 +103,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 /* =========================================================
- * App Shell: Collapsible Sidebar + Inset Elevated Page Sheet
+ * App Shell: Quieter Calmer Sidebar + Inset Elevated Sheet
  * ========================================================= */
 .lo-shell {
   display: flex;
@@ -181,7 +123,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   flex: 0 0 248px;
   display: flex;
   flex-direction: column;
-  padding: 14px 12px 12px;
+  padding: 16px 12px 12px;
   background: transparent;
   overflow: hidden;
   user-select: none;
@@ -201,22 +143,23 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 8px 14px;
+  padding: 4px 8px 16px;
 }
 
 .lo-sb-mark {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.92rem;
+  font-size: 0.93rem;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--lo-ink);
+  opacity: 0.9;
 }
 
 .lo-sb-diamond {
   color: var(--lo-accent);
-  font-size: 1rem;
+  font-size: 0.95rem;
   line-height: 1;
 }
 
@@ -230,7 +173,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
   padding-right: 2px;
 }
 
@@ -248,15 +191,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .lo-sb-label {
-  font-size: 0.72rem;
+  font-size: 0.785rem;
   font-weight: 500;
   color: var(--lo-ink-muted);
-  letter-spacing: 0.01em;
+  opacity: 0.88;
 }
 
 .lo-sb-mini-add {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border-radius: 6px;
   display: inline-flex;
   align-items: center;
@@ -274,42 +217,45 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   height: 13px;
 }
 
+/* Linear Principle: Dimmed resting sidebar so main content leads */
 .lo-sb-item {
   width: 100%;
   height: 32px;
-  padding: 0 9px;
+  padding: 0 10px;
   border-radius: 8px;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   text-align: left;
-  font-size: 0.855rem;
+  font-size: 0.86rem;
   font-weight: 450;
   color: var(--lo-ink-secondary);
+  opacity: 0.86;
   position: relative;
 }
 
 .lo-sb-item:hover {
   background: var(--lo-fill-subtle);
   color: var(--lo-ink);
+  opacity: 1;
 }
 
 .lo-sb-item.is-active {
-  background: var(--lo-card-bg);
+  background: var(--lo-fill-hover);
   color: var(--lo-ink);
-  font-weight: 550;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), inset 0 1px 0 var(--lo-specular);
+  font-weight: 560;
+  opacity: 1;
 }
 
 .lo-sb-icon {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   color: var(--lo-ink-muted);
-  font-size: 0.92rem;
+  font-size: 0.88rem;
   line-height: 1;
 }
 
@@ -318,8 +264,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .lo-sb-icon svg {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
 }
 
 .lo-sb-text {
@@ -331,14 +277,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .lo-sb-count {
-  font-size: 0.72rem;
+  font-size: 0.785rem;
   color: var(--lo-ink-muted);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+  opacity: 0.8;
 }
 
 .lo-sb-item.is-active .lo-sb-count {
   color: var(--lo-ink-secondary);
+  opacity: 1;
 }
 
 .lo-sb-row-more {
@@ -363,7 +311,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-sb-page-wrap:hover .lo-sb-row-more,
 .lo-sb-page-wrap:focus-within .lo-sb-row-more,
 .lo-sb-page-wrap.is-active .lo-sb-row-more {
-  opacity: 0.85;
+  opacity: 0.8;
 }
 
 .lo-sb-row-more:hover {
@@ -384,15 +332,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .lo-sb-page-wrap.is-active {
-  background: var(--lo-card-bg);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), inset 0 1px 0 var(--lo-specular);
+  background: var(--lo-fill-hover);
 }
 
 .lo-sb-page-wrap.is-active .lo-sb-page-btn {
   background: transparent;
-  box-shadow: none;
   color: var(--lo-ink);
-  font-weight: 550;
+  font-weight: 560;
+  opacity: 1;
 }
 
 .lo-sb-page-wrap.is-active .lo-sb-icon {
@@ -403,11 +350,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   margin-right: 4px;
 }
 
-/* Sidebar Footer: 4 Palette Dots + Lock + Settings */
+/* Sidebar Footer: Day / Night (Sun & Moon) Switcher + Lock + Settings */
 .lo-sb-foot {
   padding-top: 12px;
   margin-top: 8px;
-  border-top: 1px solid var(--lo-border);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -417,72 +363,101 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 8px;
+  gap: 8px;
+  padding: 2px 6px;
 }
 
 .lo-swatch-title {
-  font-size: 0.72rem;
+  font-size: 0.785rem;
   color: var(--lo-ink-muted);
+  white-space: nowrap;
 }
 
-.lo-swatch-dots {
-  display: flex;
+.lo-mode-seg {
+  display: inline-flex;
   align-items: center;
-  gap: 7px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--lo-fill-subtle);
+  gap: 2px;
 }
 
-.lo-swatch-dot {
-  width: 17px;
-  height: 17px;
-  border-radius: 99px;
-  border: 1.5px solid rgba(128, 128, 128, 0.28);
-  position: relative;
+.lo-mode-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
+  font-size: 0.785rem;
+  font-weight: 500;
+  color: var(--lo-ink-muted);
+  white-space: nowrap;
 }
 
-.lo-swatch-dot.is-active {
-  box-shadow: 0 0 0 2px var(--lo-canvas-bg), 0 0 0 3.5px var(--lo-accent);
+.lo-mode-btn:hover {
+  color: var(--lo-ink);
+}
+
+.lo-mode-btn.is-active {
+  background: var(--lo-card-bg);
+  color: var(--lo-ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07), inset 0 1px 0 var(--lo-specular);
+}
+
+.lo-mode-btn.is-active svg {
+  color: var(--lo-accent);
+}
+
+.lo-mode-btn svg {
+  width: 13.5px;
+  height: 13.5px;
+  flex-shrink: 0;
 }
 
 .lo-sb-foot-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  justify-content: space-between;
+  gap: 4px;
 }
 
 .lo-sb-foot-btn {
-  flex: 1;
-  height: 30px;
-  padding: 0 8px;
+  flex: 1 1 auto;
+  height: 32px;
+  padding: 0 7px;
   border-radius: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  font-size: 0.78rem;
+  gap: 5px;
+  font-size: 0.785rem;
+  white-space: nowrap;
   color: var(--lo-ink-secondary);
+  opacity: 0.88;
 }
 
 .lo-sb-foot-btn:hover {
   background: var(--lo-fill-subtle);
   color: var(--lo-ink);
+  opacity: 1;
 }
 
 .lo-sb-foot-btn svg {
   width: 14px;
   height: 14px;
+  flex-shrink: 0;
 }
 
 /* =========================================================
- * Inset Elevated Page Sheet
+ * Inset Elevated Page Sheet (Concentric Radii: 20px -> 16px -> 8px)
  * ========================================================= */
 .lo-sheet {
   flex: 1;
   min-width: 0;
   margin: 8px 8px 8px 0;
-  border-radius: 18px;
+  border-radius: 20px;
   background: var(--lo-sheet-bg);
   border: 1px solid var(--lo-border);
   box-shadow: var(--lo-sheet-shadow), inset 0 1px 0 var(--lo-specular);
@@ -496,16 +471,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   margin-left: 8px;
 }
 
-/* Top Utility Bar inside Sheet */
+/* Top Utility Bar inside Sheet — Borderless ("structure felt, not seen") */
 .lo-topbar {
-  height: 48px;
-  flex: 0 0 48px;
+  height: 52px;
+  flex: 0 0 52px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--lo-border);
+  padding: 0 20px;
 }
 
 .lo-topbar-left {
@@ -519,8 +493,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.82rem;
-  color: var(--lo-ink-secondary);
+  font-size: 0.83rem;
+  color: var(--lo-ink-muted);
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -529,6 +503,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .lo-crumb-sep {
   color: var(--lo-ink-muted);
+  opacity: 0.65;
 }
 
 .lo-crumb-cur {
@@ -541,19 +516,19 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-topbar-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
 .lo-ghost-btn {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font-size: 0.8rem;
+  font-size: 0.81rem;
   font-weight: 500;
   color: var(--lo-ink-secondary);
   white-space: nowrap;
@@ -571,8 +546,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .lo-ghost-icon {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
 }
 
@@ -593,15 +568,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--lo-fill-subtle);
   gap: 2px;
 }
 
 .lo-seg-btn {
-  width: 26px;
-  height: 24px;
-  border-radius: 6px;
+  width: 28px;
+  height: 26px;
+  border-radius: 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -624,22 +599,22 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .lo-kbd {
-  font-size: 0.7rem;
-  padding: 1px 5px;
-  border-radius: 5px;
+  font-size: 0.785rem;
+  padding: 1px 6px;
+  border-radius: 6px;
   background: var(--lo-fill-subtle);
   color: var(--lo-ink-muted);
   border: 1px solid var(--lo-border);
   font-variant-numeric: tabular-nums;
 }
 
-/* Scrollable Page Canvas */
+/* Scrollable Page Canvas (4px Grid Rhythm) */
 .lo-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 34px 44px 128px;
+  padding: 24px 44px 128px;
 }
 
 .lo-page {
@@ -650,20 +625,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   gap: 24px;
 }
 
-/* Editorial Page Hero */
+/* Editorial "Today" Glance Hero — No harsh bottom border */
 .lo-hero {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid var(--lo-border);
+  gap: 8px;
+  padding-bottom: 4px;
 }
 
 .lo-hero-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   color: var(--lo-ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -675,6 +650,55 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   min-width: 0;
 }
 
+.lo-hero-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.lo-hero-pill {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--lo-fill-subtle);
+  border: 1px solid var(--lo-border);
+  color: var(--lo-ink-secondary);
+  font-size: 0.81rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 320px;
+}
+
+.lo-hero-pill:hover {
+  background: var(--lo-card-bg);
+  color: var(--lo-ink);
+  border-color: var(--lo-border-strong);
+}
+
+.lo-hero-pill svg {
+  width: 14px;
+  height: 14px;
+  color: var(--lo-accent);
+  flex-shrink: 0;
+}
+
+.lo-hero-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lo-hero-pill.is-accent {
+  background: var(--lo-accent-soft);
+  color: var(--lo-ink);
+  border-color: color-mix(in srgb, var(--lo-accent) 20%, transparent);
+}
+
 .lo-page-icon-btn {
   width: 36px;
   height: 36px;
@@ -683,7 +707,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   align-items: center;
   justify-content: center;
   color: var(--lo-accent);
-  font-size: 1.45rem;
+  font-size: 1.4rem;
   line-height: 1;
   flex-shrink: 0;
 }
@@ -700,13 +724,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-page-title-input {
   flex: 1;
   min-width: 0;
-  max-width: 560px;
+  max-width: 580px;
   background: transparent;
   border: none;
   border-radius: 8px;
   padding: 2px 6px 2px 2px;
   margin-left: -2px;
-  font-size: 1.85rem;
+  font-size: 1.95rem;
   font-weight: 600;
   letter-spacing: -0.03em;
   line-height: 1.2;
@@ -732,29 +756,29 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   padding: 8px 12px;
   border-radius: 10px;
   background: var(--lo-fill-subtle);
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   color: var(--lo-ink-secondary);
 }
 
-/* Empty State — Elevated Tool Tiles */
+/* Empty State — Elevated Tool Tiles (Soft Luminance Depth) */
 .lo-empty {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding: 8px 0 24px;
+  gap: 16px;
+  padding: 4px 0 24px;
   max-width: 920px;
 }
 
 .lo-empty-lead {
-  font-size: 0.92rem;
+  font-size: 0.93rem;
   color: var(--lo-ink-secondary);
-  line-height: 1.6;
-  max-width: 600px;
+  line-height: 1.65;
+  max-width: 620px;
 }
 
 .lo-empty-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
   gap: 12px;
 }
 
@@ -768,35 +792,24 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   align-items: start;
   column-gap: 14px;
   row-gap: 12px;
-  padding: 16px 16px 14px;
+  padding: 16px;
   width: 100%;
   text-align: left;
   background: var(--lo-card-bg);
-  border: 1px solid var(--lo-border-strong);
+  border: 1px solid var(--lo-border);
   border-radius: 16px;
   box-shadow: var(--lo-card-shadow), inset 0 1px 0 var(--lo-specular);
   overflow: hidden;
 }
 
-.lo-empty-row::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 3px;
-  background: var(--lo-accent);
-  opacity: 0;
-  transition: opacity 160ms ease;
-}
-
 .lo-empty-row:hover {
   background: var(--lo-card-hover);
-  border-color: color-mix(in srgb, var(--lo-accent) 40%, var(--lo-border-strong));
+  border-color: color-mix(in srgb, var(--lo-accent) 26%, var(--lo-border-strong));
   box-shadow: var(--lo-float-shadow), inset 0 1px 0 var(--lo-specular);
   transform: translateY(-2px);
 }
 
-.lo-empty-row:hover::before { opacity: 1; }
-.lo-empty-row:active { transform: scale(0.97); }
+.lo-empty-row:active { transform: scale(0.975); }
 
 .lo-empty-row:focus-visible {
   outline: 2px solid var(--lo-accent);
@@ -805,18 +818,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .lo-empty-row-glyph {
   grid-area: glyph;
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--lo-accent-soft);
   color: var(--lo-accent);
-  font-size: 1.2rem;
+  font-size: 1.15rem;
   line-height: 1;
   flex-shrink: 0;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lo-accent) 18%, transparent);
 }
 
 .lo-empty-row-main {
@@ -824,7 +836,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .lo-empty-row-name {
@@ -835,8 +847,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .lo-empty-row-desc {
-  font-size: 0.79rem;
-  line-height: 1.45;
+  font-size: 0.81rem;
+  line-height: 1.5;
   color: var(--lo-ink-muted);
 }
 
@@ -848,7 +860,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   height: 26px;
   padding: 0 11px;
   border-radius: 99px;
-  font-size: 0.76rem;
+  font-size: 0.785rem;
   font-weight: 600;
   white-space: nowrap;
   color: var(--lo-accent);
@@ -862,13 +874,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 /* =========================================================
- * Zero-Chrome Modular Cards (Grid Bento & Vertical Stack)
+ * Calmer Modular Cards — Luminance Depth, No Interior Divider
  * ========================================================= */
 .lo-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   grid-auto-flow: dense;
-  gap: 14px;
+  gap: 16px;
   align-items: start;
 }
 
@@ -881,9 +893,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-card {
   grid-column: span 6;
   background: var(--lo-card-bg);
-  border: 1px solid var(--lo-border-strong);
+  border: 1px solid var(--lo-border);
   border-radius: 16px;
-  padding: 16px 18px 14px;
+  padding: 18px 20px 16px;
   box-shadow: var(--lo-card-shadow), inset 0 1px 0 var(--lo-specular);
   display: flex;
   flex-direction: column;
@@ -905,13 +917,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .lo-card:hover {
   background: var(--lo-card-hover);
-  border-color: color-mix(in srgb, var(--lo-accent) 28%, var(--lo-border-strong));
+  border-color: var(--lo-border-strong);
   box-shadow: var(--lo-float-shadow), inset 0 1px 0 var(--lo-specular);
   transform: translateY(-1px);
 }
 
 .lo-card:focus-within {
-  border-color: color-mix(in srgb, var(--lo-accent) 45%, var(--lo-border-strong));
+  border-color: color-mix(in srgb, var(--lo-accent) 36%, var(--lo-border-strong));
 }
 
 .lo-card-head {
@@ -919,33 +931,30 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--lo-border);
 }
 
-/* Accent-tinted icon chip — clear tool identity without loud color */
+/* Soft calm icon badge without interior ring */
 .lo-card-icon-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   background: var(--lo-accent-soft);
   color: var(--lo-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lo-accent) 16%, transparent);
 }
 
 .lo-card-icon-btn:hover {
-  background: color-mix(in srgb, var(--lo-accent) 22%, transparent);
+  background: color-mix(in srgb, var(--lo-accent) 20%, transparent);
 }
 
 .lo-card-icon-btn svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 .lo-card-title {
@@ -957,8 +966,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   padding: 2px 4px;
   margin-left: -2px;
   font-size: 0.96rem;
-  font-weight: 650;
-  letter-spacing: -0.016em;
+  font-weight: 600;
+  letter-spacing: -0.015em;
   color: var(--lo-ink);
   text-overflow: ellipsis;
 }
@@ -974,7 +983,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .lo-card-badge {
-  font-size: 0.72rem;
+  font-size: 0.785rem;
   font-weight: 500;
   color: var(--lo-ink-muted);
   font-variant-numeric: tabular-nums;
@@ -990,7 +999,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   align-items: center;
   justify-content: center;
   color: var(--lo-ink-muted);
-  opacity: 0.55;
+  opacity: 0.48;
   flex-shrink: 0;
 }
 
@@ -1013,20 +1022,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-card-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
-/* Widget: Note — pure paper */
+/* Widget: Note — pure paper with generous 1.7 line-height */
 .lo-note-area {
   width: 100%;
-  min-height: 76px;
+  min-height: 80px;
   resize: none;
   background: transparent;
   border: none;
   color: var(--lo-ink);
-  font-size: 0.89rem;
-  line-height: 1.65;
+  font-size: 0.93rem;
+  line-height: 1.7;
   overflow: hidden;
   padding: 0 2px;
 }
@@ -1035,7 +1044,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-note-area:focus { outline: none; }
 
 .lo-note-meta {
-  font-size: 0.71rem;
+  font-size: 0.785rem;
   color: var(--lo-ink-muted);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -1055,10 +1064,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   align-items: center;
   gap: 6px;
   width: 100%;
-  padding: 5px 4px;
+  padding: 6px 4px;
   margin-top: 2px;
-  border-radius: 7px;
-  font-size: 0.82rem;
+  border-radius: 8px;
+  font-size: 0.84rem;
   color: var(--lo-ink-muted);
   text-align: left;
 }
@@ -1072,9 +1081,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 6px;
+  padding: 6px 8px;
   margin-top: 2px;
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--lo-fill-subtle);
 }
 
@@ -1087,7 +1096,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   min-width: 0;
   border: none;
   background: transparent;
-  font-size: 0.85rem;
+  font-size: 0.88rem;
   color: var(--lo-ink);
   padding: 2px 0;
 }
@@ -1096,19 +1105,19 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-ghost-input:focus { outline: none; }
 
 .lo-ghost-time {
-  width: 74px;
-  flex: 0 0 74px;
+  width: 76px;
+  flex: 0 0 76px;
   font-variant-numeric: tabular-nums;
-  font-size: 0.81rem;
+  font-size: 0.84rem;
   color: var(--lo-accent);
   font-weight: 500;
 }
 
 .lo-composer-submit {
-  font-size: 0.76rem;
-  font-weight: 550;
+  font-size: 0.8rem;
+  font-weight: 560;
   color: var(--lo-accent);
-  padding: 2px 7px;
+  padding: 3px 8px;
   border-radius: 6px;
   flex-shrink: 0;
 }
@@ -1117,29 +1126,29 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   background: var(--lo-accent-soft);
 }
 
-/* Widget: Todo — Things 3 circular check */
+/* Widget: Todo — Things 3 rounded-squircle checkbox */
 .lo-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .lo-todo-row {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 5px 4px;
-  margin: 0 -4px;
-  border-radius: 8px;
+  padding: 6px 6px;
+  margin: 0 -6px;
+  border-radius: 9px;
 }
 
 .lo-todo-row:hover { background: var(--lo-fill-subtle); }
 
 .lo-check {
-  width: 17px;
-  height: 17px;
-  border-radius: 99px;
-  border: 1.5px solid var(--lo-border-strong);
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  border: 1.6px solid var(--lo-border-strong);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1149,20 +1158,33 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   color: var(--lo-accent-ink);
 }
 
-.lo-check:hover { border-color: var(--lo-accent); }
+.lo-check:hover {
+  border-color: var(--lo-accent);
+  background: var(--lo-accent-soft);
+}
 
 .lo-check.is-done {
   background: var(--lo-accent);
   border-color: var(--lo-accent);
 }
 
-.lo-check svg { width: 10.5px; height: 10.5px; }
+.lo-check svg {
+  width: 11.5px;
+  height: 11.5px;
+  opacity: 0;
+  stroke-width: 2.3;
+  transition: opacity 120ms ease;
+}
+
+.lo-check.is-done svg {
+  opacity: 1;
+}
 
 .lo-todo-text {
   flex: 1;
   min-width: 0;
-  font-size: 0.88rem;
-  line-height: 1.45;
+  font-size: 0.92rem;
+  line-height: 1.52;
   color: var(--lo-ink);
   word-break: break-word;
 }
@@ -1170,6 +1192,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-todo-text.is-done {
   color: var(--lo-ink-muted);
   text-decoration: line-through;
+  opacity: 0.72;
 }
 
 .lo-row-del {
@@ -1201,24 +1224,32 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .lo-row-del svg { width: 12.5px; height: 12.5px; }
 
-/* Widget: Schedule — sleek vertical timeline hairline */
+/* Widget: Schedule — calm tabular slots + soft upcoming highlight */
 .lo-sched-row {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 6px 4px;
-  margin: 0 -4px;
-  border-radius: 8px;
+  padding: 7px 8px;
+  margin: 0 -6px;
+  border-radius: 9px;
 }
 
 .lo-sched-row:hover { background: var(--lo-fill-subtle); }
 
+.lo-sched-row.is-upcoming {
+  background: var(--lo-fill-subtle);
+}
+
+.lo-sched-row.is-upcoming .lo-sched-title {
+  font-weight: 560;
+}
+
 .lo-sched-time {
-  font-size: 0.8rem;
+  font-size: 0.83rem;
   font-weight: 600;
   color: var(--lo-accent);
   font-variant-numeric: tabular-nums;
-  min-width: 44px;
+  min-width: 46px;
   flex-shrink: 0;
   padding-top: 1px;
 }
@@ -1226,20 +1257,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-sched-main {
   flex: 1;
   min-width: 0;
-  padding-left: 11px;
-  border-left: 1.5px solid var(--lo-border-strong);
+  padding-left: 10px;
+  border-left: 1.5px solid var(--lo-border);
 }
 
 .lo-sched-title {
-  font-size: 0.88rem;
+  font-size: 0.92rem;
+  line-height: 1.5;
   color: var(--lo-ink);
   word-break: break-word;
 }
 
 .lo-sched-place {
-  font-size: 0.76rem;
+  font-size: 0.8rem;
   color: var(--lo-ink-muted);
-  margin-top: 1px;
+  margin-top: 2px;
 }
 
 /* Widget: Counter — pure serene readout, config hidden inside popover */
@@ -1616,10 +1648,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 /* Settings Controls */
 .lo-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 9px; font-size: 0.82rem; font-weight: 500; white-space: nowrap; }
+.lo-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
 .lo-btn-primary { background: var(--lo-accent); color: var(--lo-accent-ink); }
 .lo-btn-primary:hover { filter: brightness(1.07); }
 .lo-btn-soft { background: var(--lo-fill-subtle); color: var(--lo-ink); border: 1px solid var(--lo-border); }
 .lo-btn-soft:hover { background: var(--lo-fill-hover); }
+.lo-btn-soft.is-selected-mode { background: var(--lo-accent-soft); border-color: color-mix(in srgb, var(--lo-accent) 32%, transparent); font-weight: 600; }
+.lo-btn-soft.is-selected-mode svg { color: var(--lo-accent); }
 .lo-btn-danger { color: var(--lo-danger); background: var(--lo-danger-soft); }
 .lo-btn-danger:hover { filter: brightness(0.96); }
 .lo-btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1627,10 +1662,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-section { display: flex; flex-direction: column; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--lo-border); }
 .lo-section:last-child { padding-bottom: 0; border-bottom: none; }
 .lo-section-title { font-size: 0.85rem; font-weight: 600; color: var(--lo-ink); }
-.lo-section-desc { font-size: 0.78rem; color: var(--lo-ink-secondary); line-height: 1.5; }
+.lo-section-desc { font-size: 0.79rem; color: var(--lo-ink-secondary); line-height: 1.5; }
 .lo-field-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .lo-field-stack { display: flex; flex-direction: column; gap: 4px; }
-.lo-label { font-size: 0.79rem; font-weight: 500; color: var(--lo-ink); }
+.lo-label { font-size: 0.8rem; font-weight: 500; color: var(--lo-ink); }
 .lo-input { width: 100%; height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--lo-border-strong); background: var(--lo-sheet-bg); color: var(--lo-ink); font-size: 0.83rem; }
 .lo-input::placeholder { color: var(--lo-ink-muted); }
 .lo-input:focus { border-color: var(--lo-accent); outline: none; }
@@ -1640,7 +1675,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-toggle.is-on { background: var(--lo-accent); border-color: var(--lo-accent); }
 .lo-toggle.is-on::after { transform: translateX(16px); background: var(--lo-accent-ink); }
 
-.lo-security-note { padding: 10px 12px; border-radius: 10px; background: var(--lo-accent-soft); font-size: 0.77rem; color: var(--lo-ink); line-height: 1.5; }
+.lo-security-note { padding: 10px 12px; border-radius: 10px; background: var(--lo-accent-soft); font-size: 0.79rem; color: var(--lo-ink); line-height: 1.5; }
 .lo-subtle-empty { font-size: 0.8rem; color: var(--lo-ink-muted); padding: 4px 2px; }
 
 /* Privacy Shield Lock Screen */
@@ -1682,7 +1717,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 6px;
-  font-size: 0.77rem;
+  font-size: 0.785rem;
   flex-shrink: 0;
 }
 
@@ -1692,7 +1727,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
  * Responsive Breakpoints
  * ========================================================= */
 @media (max-width: 1024px) {
-  .lo-scroll { padding: 28px 28px 128px; }
+  .lo-scroll { padding: 24px 28px 128px; }
   .lo-card[data-span="sm"], .lo-card[data-span="md"] { grid-column: span 6; }
 }
 
@@ -1742,19 +1777,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 @media (max-width: 640px) {
-  .lo-topbar { padding: 0 12px; }
-  .lo-scroll { padding: 22px 16px 124px; }
-  .lo-page-title-input { font-size: 1.5rem; }
-  .lo-page-icon-btn { width: 30px; height: 30px; font-size: 1.25rem; }
+  .lo-topbar { padding: 0 12px; height: 48px; flex-basis: 48px; }
+  .lo-scroll { padding: 20px 16px 124px; }
+  .lo-page { gap: 20px; }
+  .lo-page-title-input { font-size: 1.55rem; }
+  .lo-page-icon-btn { width: 32px; height: 32px; font-size: 1.25rem; }
+  .lo-hero-pill { max-width: calc(100vw - 36px); }
   .lo-hide-sm, .lo-ai-mode, .lo-crumb-sep, .lo-crumb-root { display: none; }
-  .lo-grid { grid-template-columns: 1fr; gap: 11px; }
+  .lo-grid { grid-template-columns: 1fr; gap: 12px; }
   .lo-card, .lo-card[data-span="sm"], .lo-card[data-span="md"], .lo-card[data-span="lg"] {
     grid-column: span 1;
-    padding: 14px 15px 12px;
+    padding: 16px;
   }
   .lo-card-more, .lo-row-del { opacity: 0.72; }
   .lo-empty-list { grid-template-columns: 1fr; gap: 10px; }
-  .lo-empty-row { padding: 14px 14px 12px; column-gap: 12px; row-gap: 10px; }
+  .lo-empty-row { padding: 14px; column-gap: 12px; row-gap: 10px; }
   .lo-empty-row-glyph { width: 38px; height: 38px; font-size: 1.1rem; }
   .lo-card:hover { transform: none; }
   .lo-dock { bottom: 12px; padding: 0 12px; }

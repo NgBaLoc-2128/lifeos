@@ -131,6 +131,13 @@ const UI_ICONS = {
   sparkles: [
     ['path', { d: 'M12 3.5 13.8 9l5.5 1.8-5.5 1.8L12 18l-1.8-5.4L4.7 10.8 10.2 9 12 3.5Z' }]
   ],
+  sun: [
+    ['circle', { cx: '12', cy: '12', r: '4' }],
+    ['path', { d: 'M12 3v2.2M12 18.8V21M5.6 5.6l1.5 1.5M16.9 16.9l1.5 1.5M3 12h2.2M18.8 12H21M5.6 18.4l1.5-1.5M16.9 7.1l1.5-1.5' }]
+  ],
+  moon: [
+    ['path', { d: 'M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z' }]
+  ],
   grip: [
     ['circle', { cx: '9', cy: '7', r: '1', fill: 'currentColor', stroke: 'none' }],
     ['circle', { cx: '15', cy: '7', r: '1', fill: 'currentColor', stroke: 'none' }],

@@ -2,6 +2,7 @@
 import {
   DEFAULT_ICONS,
   createEmptyState,
+  normalizeThemeId,
   sanitizeWorkspaceState,
   uid
 } from './security.js';
@@ -12,39 +13,25 @@ const MAX_HISTORY = 30;
 export const THEMES = [
   {
     id: 'sand-moss',
-    name: 'Cát ấm & Rêu',
-    desc: 'Cotton ấm, nhấn rêu trầm',
-    canvas: '#EFECE6',
-    bg: '#F7F5F0',
+    name: 'Ban ngày',
+    shortLabel: 'Ngày',
+    desc: 'Nền giấy ấm dịu mắt cho ban ngày',
+    canvas: '#ECE9E1',
+    bg: '#F6F4EE',
     accent: '#3D5E47',
-    mode: 'light'
-  },
-  {
-    id: 'smoke-blue',
-    name: 'Xanh khói dịu',
-    desc: 'Sáng trong, thoáng nhẹ',
-    canvas: '#E7EDF2',
-    bg: '#F2F6FA',
-    accent: '#2F6284',
-    mode: 'light'
+    mode: 'light',
+    icon: 'sun'
   },
   {
     id: 'warm-wood',
-    name: 'Đêm gỗ ấm',
-    desc: 'Tối êm, hổ phách trầm',
-    canvas: '#141210',
-    bg: '#1B1816',
+    name: 'Ban đêm',
+    shortLabel: 'Đêm',
+    desc: 'Nền tối êm dịu cho buổi tối',
+    canvas: '#13110F',
+    bg: '#1A1715',
     accent: '#D09B6E',
-    mode: 'dark'
-  },
-  {
-    id: 'quiet-stone',
-    name: 'Xám đá tĩnh',
-    desc: 'Tối giản, tĩnh lặng',
-    canvas: '#111315',
-    bg: '#171A1D',
-    accent: '#7BA69C',
-    mode: 'dark'
+    mode: 'dark',
+    icon: 'moon'
   }
 ];
 
@@ -59,11 +46,9 @@ export const DEFAULT_BLOCK_TITLES = {
 export function resolveEffectiveTheme(st) {
   if (st.autoNight) {
     const hour = new Date().getHours();
-    if (hour >= 19 || hour < 6) {
-      return st.nightTheme || 'warm-wood';
-    }
+    return (hour >= 19 || hour < 6) ? 'warm-wood' : 'sand-moss';
   }
-  return st.theme || 'sand-moss';
+  return normalizeThemeId(st.theme, 'sand-moss');
 }
 
 function loadInitialState() {
@@ -322,8 +307,9 @@ export function cycleBlockSpan(id) {
 }
 
 export function setTheme(themeId) {
-  if (!THEMES.some((t) => t.id === themeId)) return;
-  state = sanitizeWorkspaceState({ ...state, theme: themeId, autoNight: false });
+  const normalized = normalizeThemeId(themeId, '');
+  if (!THEMES.some((t) => t.id === normalized)) return;
+  state = sanitizeWorkspaceState({ ...state, theme: normalized, autoNight: false });
   notify({ render: true, reason: 'theme' });
 }
 

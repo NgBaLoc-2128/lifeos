@@ -4,27 +4,32 @@ import { createUiIcon } from '../core/icons.js';
 import { updateBlock } from '../core/storage.js';
 
 const activeTodoComposers = new Set();
+let lastPoppedTodoId = null;
 
 export function renderTodoWidget(block) {
   const items = Array.isArray(block.data?.items) ? block.data.items : [];
   const doneCount = items.filter((it) => it.done).length;
   const badge = items.length > 0 ? `${doneCount}/${items.length}` : null;
+  const poppedId = lastPoppedTodoId;
+  lastPoppedTodoId = null;
 
   const listNode = el('div', { className: 'lo-list' },
     items.map((item) => {
+      const isPopping = item.done && poppedId === item.id;
       const checkBtn = el('button', {
         type: 'button',
-        className: `lo-check${item.done ? ' is-done' : ''}`,
+        className: `lo-check${item.done ? ' is-done' : ''}${isPopping ? ' is-popping' : ''}`,
         'aria-label': item.done ? `Bỏ đánh dấu ${item.text}` : `Hoàn thành ${item.text}`,
         'aria-pressed': item.done ? 'true' : 'false',
         onClick: () => {
+          lastPoppedTodoId = !item.done ? item.id : null;
           updateBlock(block.id, (blk) => {
             const target = blk.data.items.find((x) => x.id === item.id);
             if (target) target.done = !target.done;
             return blk;
           });
         }
-      }, item.done ? [createUiIcon('tick')] : []);
+      }, [createUiIcon('tick')]);
 
       const textSpan = el('span', {
         className: `lo-todo-text${item.done ? ' is-done' : ''}`,

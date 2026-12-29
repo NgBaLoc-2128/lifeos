@@ -6,14 +6,18 @@ import { updateBlock } from '../core/storage.js';
 export function renderScheduleWidget(block) {
   const items = Array.isArray(block.data?.items) ? block.data.items : [];
   const badge = items.length > 0 ? `${items.length} lịch` : null;
+  const now = new Date();
+  const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const upcomingItem = items.find((it) => typeof it.time === 'string' && it.time >= nowHHMM) || null;
 
   const listNode = el('div', { className: 'lo-list' },
     items.map((item) => {
+      const isUpcoming = upcomingItem && upcomingItem.id === item.id;
       const infoNodes = [el('div', { className: 'lo-sched-title', text: item.title })];
       if (item.place) {
         infoNodes.push(el('div', { className: 'lo-sched-place', text: item.place }));
       }
-      return el('div', { className: 'lo-sched-row' }, [
+      return el('div', { className: `lo-sched-row${isUpcoming ? ' is-upcoming' : ''}` }, [
         el('div', { className: 'lo-sched-time', text: item.time }),
         el('div', { className: 'lo-sched-main' }, infoNodes),
         el('button', {
