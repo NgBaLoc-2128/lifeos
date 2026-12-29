@@ -1,0 +1,21 @@
+# Secrets & Environment
+.env
+.env.*
+*.pem
+*.key
+*secret*
+*credentials*
+firebase-debug.log*
+
+# Personal Data Backups & Exports (never commit personal data)
+*backup*.json
+*export*.json
+personal-data/
+private/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+node_modules/
