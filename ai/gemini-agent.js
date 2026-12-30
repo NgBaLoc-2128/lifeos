@@ -1,91 +1,244 @@
-/* LifeOS v2 AI Command Agent ("Gemini con")
- * - Offline Vietnamese parser runs 100% locally (0 bytes sent out).
- * - Supports pages ("tạo trang ...", "chuyển sang trang ...") and all 5 block types.
- * - Optional Proxy URL / Session API Key stored strictly in sessionStorage (cleared on tab close).
+/* LifeOS v3 AI Command Agent ("Gemini con")
+ * - Latest Gemini app model: gemini-helium (with gemini-3.5-flash-lite ultra-light option).
+ * - 5-layer token minimization:
+ *   1. Hybrid local-first Vietnamese NLU router (0 tokens for routine commands & Q&A).
+ *   2. Interactions API (/v1beta/interactions) with thinking_level: "minimal" & store: false.
+ *   3. Compact constrained JSON Schema ({ r, a: [{ op, ... }] }) + minimal system prompt.
+ *   4. Minified active-page context snapshot (strict privacy mode sends ~15 tokens).
+ *   5. In-memory session memo cache (0 tokens on repeated identical queries/state).
+ * - Proxy URL & Session API Key live strictly in sessionStorage (cleared on tab close).
+ * - Non-secret preferences (model, smartRouting) live in localStorage under lifeos.* prefix.
  */
 import {
   clampNum,
   clampStr,
+  extractDomain,
   sanitizeHttpsUrl,
   sanitizeTime,
   sanitizeUrl,
   uid
 } from '../core/security.js';
 import {
-  THEMES,
   addBlock,
   addPage,
   getActiveBlocks,
+  getActiveFilter,
+  getActivePage,
   getState,
+  redo,
   removeBlock,
+  removePage,
   selectPage,
+  setActiveFilter,
+  setBlockSpan,
+  setLayoutMode,
   setTheme,
   undo,
-  updateBlock
+  updateBlock,
+  updatePageMeta
 } from '../core/storage.js';
 
 const AI_SESSION_KEY = 'lifeos.ai.session.v1';
+const AI_PREFS_KEY = 'lifeos.ai.prefs.v1';
+const MAX_CACHE_ENTRIES = 24;
 
-const ACTION_SCHEMA_GUIDE = `Chỉ trả về JSON hợp lệ theo cấu trúc:
-{
-  "reply": "Câu phản hồi tiếng Việt ngắn gọn, tự nhiên",
-  "actions": [
-    { "type": "create_page", "title": "...", "icon": "◇" },
-    { "type": "select_page", "pageId": "..." },
-    { "type": "create_block", "blockType": "note|todo|schedule|counter|links", "title": "...", "icon": "§|○|◷|№|⌁", "data": {} },
-    { "type": "add_todo", "blockId": "...", "text": "..." },
-    { "type": "toggle_todo", "blockId": "...", "match": "...", "done": true },
-    { "type": "add_schedule", "blockId": "...", "time": "HH:MM", "title": "...", "place": "" },
-    { "type": "adjust_counter", "blockId": "...", "delta": 1 },
-    { "type": "add_link", "blockId": "...", "label": "...", "url": "https://..." },
-    { "type": "delete_block", "blockId": "..." },
-    { "type": "set_icon", "blockId": "...", "icon": "◈" },
-    { "type": "set_theme", "theme": "sand-moss|warm-wood" },
-    { "type": "undo" }
-  ]
-}`;
+export const DEFAULT_GEMINI_MODEL = 'gemini-helium';
 
-export function getAiConfig() {
+export const GEMINI_MODELS = [
+  {
+    id: 'gemini-helium',
+    label: 'Gemini Helium — Mới nhất trên app Gemini (Nhanh & Chuẩn)',
+    shortLabel: 'Helium',
+    thinking: 'minimal'
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite — Siêu nhẹ, ít tốn token nhất',
+    shortLabel: '3.5 Lite',
+    thinking: 'minimal'
+  },
+  {
+    id: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash — Ổn định',
+    shortLabel: '3.8 Flash',
+    thinking: 'low'
+  },
+  {
+    id: 'gemini-4-neon',
+    label: 'Gemini 4 Neon — Suy luận sâu (Gói Pro / Trả phí)',
+    shortLabel: '4 Neon',
+    thinking: 'low'
+  },
+  {
+    id: 'gemini-4-carbon',
+    label: 'Gemini 4 Carbon — Mạnh nhất (Gói Ultra / Trả phí)',
+    shortLabel: '4 Carbon',
+    thinking: 'low'
+  }
+];
+
+const LEGACY_MODELS = new Set([
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'gemini-2.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3.7-flash',
+  'gemini-3-flash-preview'
+]);
+
+const VALID_OPS = [
+  'create_page', 'select_page', 'rename_page', 'delete_page',
+  'create_block', 'rename_block', 'resize_block', 'delete_block', 'set_icon',
+  'update_note',
+  'add_todo', 'toggle_todo', 'edit_todo', 'delete_todo', 'clear_done',
+  'add_schedule', 'update_schedule', 'delete_schedule',
+  'adjust_counter', 'set_counter',
+  'add_link', 'delete_link',
+  'set_theme', 'set_layout', 'set_filter',
+  'undo', 'redo'
+];
+
+const NON_CACHEABLE_OPS = new Set([
+  'undo', 'redo', 'delete_block', 'delete_page',
+  'delete_todo', 'delete_schedule', 'delete_link', 'clear_done'
+]);
+
+const COMPACT_SYSTEM_PROMPT =
+  'Bạn là Gemini con của LifeOS. Trả lời tiếng Việt ngắn gọn ở "r", thao tác ở "a" (rỗng nếu chỉ hỏi/tóm tắt). ' +
+  'Dùng id có sẵn trong Ctx.b khi sửa/xóa; lập kế hoạch thì tách việc/lịch cụ thể vào "it" (todo: chuỗi; schedule: "HH:MM|Tên@Nơi"; links: "Tên|https://..."). ' +
+  'set_theme: sand-moss|warm-wood; resize_block: t=sm|md|lg; update_note: m="replace" hoặc bỏ trống để nối thêm; toggle_todo: d=true|false.';
+
+const COMPACT_PLAN_SCHEMA = {
+  type: 'object',
+  properties: {
+    r: { type: 'string', description: 'Short Vietnamese reply' },
+    a: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          op: { type: 'string', enum: VALID_OPS },
+          id: { type: ['string', 'null'] },
+          bt: { type: ['string', 'null'], enum: ['note', 'todo', 'schedule', 'counter', 'links', null] },
+          t: { type: ['string', 'null'] },
+          m: { type: ['string', 'null'] },
+          tm: { type: ['string', 'null'] },
+          pl: { type: ['string', 'null'] },
+          u: { type: ['string', 'null'] },
+          n: { type: ['number', 'null'] },
+          g: { type: ['number', 'null'] },
+          d: { type: ['boolean', 'null'] },
+          it: { type: ['array', 'null'], items: { type: 'string' } }
+        },
+        required: ['op']
+      }
+    }
+  },
+  required: ['r', 'a']
+};
+
+const responseCache = new Map();
+
+function getModelMeta(modelId) {
+  return GEMINI_MODELS.find((m) => m.id === modelId) || GEMINI_MODELS[0];
+}
+
+function normalizeModelId(rawModel) {
+  const s = typeof rawModel === 'string' ? rawModel.trim() : '';
+  if (!s || LEGACY_MODELS.has(s)) return DEFAULT_GEMINI_MODEL;
+  return GEMINI_MODELS.some((m) => m.id === s) ? s : DEFAULT_GEMINI_MODEL;
+}
+
+function modelSupportsMinimal(modelId) {
+  return getModelMeta(modelId).thinking === 'minimal';
+}
+
+function readPrefs() {
   try {
-    const raw = sessionStorage.getItem(AI_SESSION_KEY);
-    if (!raw) return { proxyUrl: '', sessionKey: '', model: 'gemini-2.5-flash' };
+    const raw = localStorage.getItem(AI_PREFS_KEY);
+    if (!raw) return { model: DEFAULT_GEMINI_MODEL, smartRouting: true };
     const parsed = JSON.parse(raw);
     return {
-      proxyUrl: typeof parsed.proxyUrl === 'string' ? parsed.proxyUrl : '',
-      sessionKey: typeof parsed.sessionKey === 'string' ? parsed.sessionKey : '',
-      model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : 'gemini-2.5-flash'
+      model: normalizeModelId(parsed?.model),
+      smartRouting: parsed?.smartRouting === undefined ? true : Boolean(parsed.smartRouting)
     };
   } catch {
-    return { proxyUrl: '', sessionKey: '', model: 'gemini-2.5-flash' };
+    return { model: DEFAULT_GEMINI_MODEL, smartRouting: true };
   }
 }
 
-export function saveAiConfig({ proxyUrl = '', sessionKey = '', model = 'gemini-2.5-flash' }) {
-  const safeProxy = proxyUrl.trim() ? sanitizeHttpsUrl(proxyUrl.trim()) : '';
-  if (proxyUrl.trim() && !safeProxy) {
+function writePrefs(prefs) {
+  try {
+    localStorage.setItem(AI_PREFS_KEY, JSON.stringify({
+      model: normalizeModelId(prefs.model),
+      smartRouting: prefs.smartRouting === undefined ? true : Boolean(prefs.smartRouting)
+    }));
+  } catch {}
+}
+
+export function getAiConfig() {
+  const prefs = readPrefs();
+  try {
+    const raw = sessionStorage.getItem(AI_SESSION_KEY);
+    if (!raw) {
+      return { proxyUrl: '', sessionKey: '', model: prefs.model, smartRouting: prefs.smartRouting };
+    }
+    const parsed = JSON.parse(raw);
+    const hasSessionModel = parsed && typeof parsed.model === 'string' && parsed.model.trim().length > 0;
+    const rawModel = prefs.model !== DEFAULT_GEMINI_MODEL || !hasSessionModel ? prefs.model : parsed.model;
+    return {
+      proxyUrl: typeof parsed.proxyUrl === 'string' ? parsed.proxyUrl : '',
+      sessionKey: typeof parsed.sessionKey === 'string' ? parsed.sessionKey : '',
+      model: normalizeModelId(rawModel),
+      smartRouting: prefs.smartRouting
+    };
+  } catch {
+    return { proxyUrl: '', sessionKey: '', model: prefs.model, smartRouting: prefs.smartRouting };
+  }
+}
+
+export function saveAiConfig(patch = {}) {
+  const current = getAiConfig();
+  const nextProxyRaw = patch.proxyUrl !== undefined ? String(patch.proxyUrl || '') : current.proxyUrl;
+  const safeProxy = nextProxyRaw.trim() ? sanitizeHttpsUrl(nextProxyRaw.trim()) : '';
+  if (nextProxyRaw.trim() && !safeProxy) {
     throw new Error('Proxy URL phải bắt đầu bằng https:// (hoặc localhost khi thử nghiệm).');
   }
-  const clean = {
+  const nextSessionKey = patch.sessionKey !== undefined
+    ? clampStr(String(patch.sessionKey || '').trim(), 200, '')
+    : current.sessionKey;
+  const nextModel = patch.model !== undefined ? normalizeModelId(patch.model) : current.model;
+  const nextSmartRouting = patch.smartRouting !== undefined ? Boolean(patch.smartRouting) : current.smartRouting;
+
+  writePrefs({ model: nextModel, smartRouting: nextSmartRouting });
+
+  const sessionPayload = {
     proxyUrl: safeProxy || '',
-    sessionKey: clampStr(sessionKey.trim(), 200, ''),
-    model: clampStr(model.trim(), 60, 'gemini-2.5-flash') || 'gemini-2.5-flash'
+    sessionKey: nextSessionKey
   };
   try {
-    sessionStorage.setItem(AI_SESSION_KEY, JSON.stringify(clean));
+    if (sessionPayload.proxyUrl || sessionPayload.sessionKey) {
+      sessionStorage.setItem(AI_SESSION_KEY, JSON.stringify(sessionPayload));
+    } else {
+      sessionStorage.removeItem(AI_SESSION_KEY);
+    }
   } catch {}
-  return clean;
+
+  responseCache.clear();
+  return { ...sessionPayload, model: nextModel, smartRouting: nextSmartRouting };
 }
 
 export function clearAiConfig() {
   try {
     sessionStorage.removeItem(AI_SESSION_KEY);
   } catch {}
+  responseCache.clear();
 }
 
 export function getAiModeLabel() {
   const cfg = getAiConfig();
   if (cfg.proxyUrl) return 'Qua máy chủ AI';
-  if (cfg.sessionKey) return 'Đã nối AI';
+  if (cfg.sessionKey) return `${getModelMeta(cfg.model).shortLabel} · Tiết kiệm`;
   return 'Trên máy';
 }
 
@@ -95,43 +248,246 @@ function norm(s) {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
 function findBlockByHint(blocks, hint, preferredType = null) {
+  const pool = preferredType ? blocks.filter((b) => b.type === preferredType) : blocks;
   const h = norm(hint);
   if (!h) {
-    return preferredType ? blocks.find((b) => b.type === preferredType) || null : null;
+    return preferredType ? pool[0] || null : null;
   }
   return (
+    pool.find((b) => norm(b.title) === h) ||
+    pool.find((b) => norm(b.title).includes(h) || h.includes(norm(b.title))) ||
     blocks.find((b) => norm(b.title) === h) ||
     blocks.find((b) => norm(b.title).includes(h) || h.includes(norm(b.title))) ||
-    (preferredType ? blocks.find((b) => b.type === preferredType) || null : null)
+    (preferredType ? pool[0] || null : null)
+  );
+}
+
+function findPageByHint(pages, hint) {
+  const h = norm(hint);
+  if (!h) return null;
+  return (
+    pages.find((p) => p.id === hint) ||
+    pages.find((p) => norm(p.title) === h) ||
+    pages.find((p) => norm(p.title).includes(h) || h.includes(norm(p.title))) ||
+    null
+  );
+}
+
+function findItemByHint(items, hint, getText) {
+  const h = norm(hint);
+  if (!h) return null;
+  return (
+    items.find((it) => norm(getText(it)) === h) ||
+    items.find((it) => norm(getText(it)).includes(h) || h.includes(norm(getText(it)))) ||
+    null
   );
 }
 
 function extractTimeFromText(raw) {
   const m1 = raw.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
-  if (m1) return { time: sanitizeTime(`${m1[1]}:${m1[2]}`), token: m1[0] };
+  if (m1) return { time: sanitizeTime(`${m1[1]}:${m1[2]}`), token: m1[0], index: m1.index ?? 0 };
   const m2 = raw.match(/\b([01]?\d|2[0-3])\s*h\s*([0-5]\d)?\b/i);
-  if (m2) return { time: sanitizeTime(`${m2[1]}:${m2[2] || '00'}`), token: m2[0] };
+  if (m2) return { time: sanitizeTime(`${m2[1]}:${m2[2] || '00'}`), token: m2[0], index: m2.index ?? 0 };
   return null;
 }
 
-function parseOfflineCommand(rawText) {
+function parseScheduleLine(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const pipeIdx = s.indexOf('|');
+  let timeStr = '';
+  let rest = s;
+  if (pipeIdx !== -1) {
+    const maybeTime = extractTimeFromText(s.slice(0, pipeIdx));
+    if (maybeTime) {
+      timeStr = maybeTime.time;
+      rest = s.slice(pipeIdx + 1).trim();
+    }
+  }
+  if (!timeStr) {
+    const tInfo = extractTimeFromText(s);
+    timeStr = tInfo ? tInfo.time : '08:00';
+    rest = tInfo ? s.replace(tInfo.token, '').replace(/^\s*[-:|]\s*/, '').trim() : s;
+  }
+  let title = rest;
+  let place = '';
+  const atIdx = rest.indexOf('@');
+  if (atIdx !== -1) {
+    title = rest.slice(0, atIdx).trim();
+    place = rest.slice(atIdx + 1).trim();
+  }
+  title = clampStr(title, 300, '').trim();
+  if (!title) return null;
+  return { id: uid('sc'), time: sanitizeTime(timeStr), title, place: clampStr(place, 160, '').trim() };
+}
+
+function parseLinkLine(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const pipeIdx = s.indexOf('|');
+  if (pipeIdx !== -1) {
+    const left = s.slice(0, pipeIdx).trim();
+    const right = s.slice(pipeIdx + 1).trim();
+    const safeRight = sanitizeUrl(right);
+    if (safeRight) {
+      return { id: uid('lk'), label: clampStr(left, 140, '').trim() || extractDomain(safeRight), url: safeRight };
+    }
+    const safeLeft = sanitizeUrl(left);
+    if (safeLeft) {
+      return { id: uid('lk'), label: clampStr(right, 140, '').trim() || extractDomain(safeLeft), url: safeLeft };
+    }
+  }
+  const safeHref = sanitizeUrl(s);
+  if (!safeHref) return null;
+  return { id: uid('lk'), label: extractDomain(safeHref), url: safeHref };
+}
+
+function buildWorkspaceSummary(kind = 'all') {
+  const blocks = getActiveBlocks();
+  const page = getActivePage();
+  const now = new Date();
+  const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+  if (blocks.length === 0) {
+    return `Trang "${page?.title || 'này'}" hiện đang trống, chưa có thẻ nào.`;
+  }
+
+  const todoBlocks = blocks.filter((b) => b.type === 'todo');
+  const allTodos = todoBlocks.flatMap((b) => Array.isArray(b.data?.items) ? b.data.items : []);
+  const pendingTodos = allTodos.filter((it) => !it.done);
+
+  const schedBlocks = blocks.filter((b) => b.type === 'schedule');
+  const allScheds = schedBlocks
+    .flatMap((b) => Array.isArray(b.data?.items) ? b.data.items : [])
+    .filter((it) => it && it.title)
+    .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+  const nextSched = allScheds.find((it) => String(it.time || '') >= nowHHMM) || null;
+
+  const counters = blocks.filter((b) => b.type === 'counter' && b.data);
+
+  if (kind === 'todo') {
+    if (allTodos.length === 0) return 'Chưa có việc nào trong trang này.';
+    if (pendingTodos.length === 0) return `Bạn đã hoàn thành toàn bộ ${allTodos.length} việc.`;
+    const preview = pendingTodos.slice(0, 4).map((it) => it.text).join(', ');
+    const more = pendingTodos.length > 4 ? ` (+${pendingTodos.length - 4})` : '';
+    return `Còn ${pendingTodos.length}/${allTodos.length} việc chưa xong: ${preview}${more}.`;
+  }
+
+  if (kind === 'schedule') {
+    if (allScheds.length === 0) return 'Trang này chưa có lịch nào.';
+    if (nextSched) {
+      return `Lịch tiếp theo: ${nextSched.time} · ${nextSched.title}${nextSched.place ? ` (${nextSched.place})` : ''} (tổng ${allScheds.length} lịch).`;
+    }
+    return `Hôm nay có ${allScheds.length} lịch và các khung giờ đều đã qua.`;
+  }
+
+  if (kind === 'counter') {
+    if (counters.length === 0) return 'Trang này chưa có thẻ Theo dõi mục tiêu nào.';
+    const parts = counters.slice(0, 4).map((c) => {
+      const { value = 0, target = 0, unit = '' } = c.data;
+      const u = unit ? ` ${unit}` : '';
+      return `${c.title}: ${target > 0 ? `${value}/${target}${u}` : `${value}${u}`}`;
+    });
+    return `Tiến độ mục tiêu — ${parts.join(' · ')}.`;
+  }
+
+  const segs = [];
+  segs.push(`${blocks.length} thẻ`);
+  if (allTodos.length > 0) {
+    segs.push(pendingTodos.length === 0 ? `xong hết ${allTodos.length} việc` : `còn ${pendingTodos.length}/${allTodos.length} việc`);
+  }
+  if (allScheds.length > 0) {
+    segs.push(nextSched ? `lịch tiếp ${nextSched.time} (${nextSched.title})` : `${allScheds.length} lịch đã qua`);
+  }
+  if (counters.length > 0) {
+    const c = counters[0];
+    const u = c.data.unit ? ` ${c.data.unit}` : '';
+    segs.push(`${c.title} ${c.data.target > 0 ? `${c.data.value}/${c.data.target}${u}` : `${c.data.value}${u}`}`);
+  }
+  return `Tóm tắt "${page?.title || 'Hôm nay'}": ${segs.join(' · ')}.`;
+}
+
+function parseSingleOfflineClause(rawText) {
   const text = rawText.trim();
   const n = norm(text);
   const st = getState();
   const blocks = getActiveBlocks(st);
+  const activePage = getActivePage(st);
 
-  if (!text) return { reply: 'Bạn hãy nhập một câu lệnh tiếng Việt ngắn.', actions: [] };
-
-  // Undo
-  if (/^(hoan tac|undo|khoi phuc|quay lai)\b/.test(n)) {
-    return { reply: 'Đã hoàn tác thao tác gần nhất.', actions: [{ type: 'undo' }] };
+  if (!text) {
+    return { reply: 'Bạn hãy nhập một câu lệnh tiếng Việt ngắn.', actions: [], confidence: 'high' };
   }
 
-  // Create page / switch page
+  // Undo / Redo
+  if (/^(lam lai|redo)\b/.test(n)) {
+    return { reply: 'Đã làm lại thao tác vừa hoàn tác.', actions: [{ type: 'redo' }], confidence: 'high' };
+  }
+  if (/^(hoan tac|undo|khoi phuc|quay lai)\b/.test(n)) {
+    return { reply: 'Đã hoàn tác thao tác gần nhất.', actions: [{ type: 'undo' }], confidence: 'high' };
+  }
+
+  // Workspace Q&A (0 tokens)
+  if (/(tom tat|hom nay co gi|co gi hom nay|tinh hinh|tong quan)/.test(n) && !/(tao|them|xoa|sua|doi|ghi chu)/.test(n)) {
+    return { reply: buildWorkspaceSummary('all'), actions: [], confidence: 'high' };
+  }
+  if (/(con may viec|may viec chua xong|viec chua xong|viec nao chua|con bao nhieu viec)/.test(n)) {
+    return { reply: buildWorkspaceSummary('todo'), actions: [], confidence: 'high' };
+  }
+  if (/(lich tiep theo|lich sap toi|co lich gi|may gio co lich|lich hom nay)/.test(n) && !/(them|tao|xoa|doi|sua)/.test(n)) {
+    return { reply: buildWorkspaceSummary('schedule'), actions: [], confidence: 'high' };
+  }
+  if (/(tien do muc tieu|muc tieu den dau|doc duoc bao nhieu|kiem tra muc tieu)/.test(n)) {
+    return { reply: buildWorkspaceSummary('counter'), actions: [], confidence: 'high' };
+  }
+
+  // Layout & filter controls
+  if (/(bo cuc|xep|chuyen sang|hien thi)\s*(1 cot|mot cot|doc|stack)/.test(n) || n === '1 cot') {
+    return { reply: 'Đã chuyển sang bố cục 1 cột dọc.', actions: [{ type: 'set_layout', t: 'stack' }], confidence: 'high' };
+  }
+  if (/(bo cuc|chia|chuyen sang|hien thi)\s*(2 cot|hai cot|luoi|grid)/.test(n) || n === '2 cot') {
+    return { reply: 'Đã chuyển sang bố cục 2 cột.', actions: [{ type: 'set_layout', t: 'grid' }], confidence: 'high' };
+  }
+  const filterMatch = n.match(/^(?:loc|chi xem|hien)(?:\s+theo)?\s+(.+)$/);
+  if (filterMatch && !/(tao|them)/.test(n)) {
+    const fHint = filterMatch[1].trim();
+    const map = [
+      { k: 'all', re: /(tat ca|het|bo loc|toan bo)/ },
+      { k: 'note', re: /(ghi chu|note)/ },
+      { k: 'todo', re: /(viec|todo|checklist)/ },
+      { k: 'schedule', re: /(thoi gian bieu|lich|khung gio)/ },
+      { k: 'counter', re: /(muc tieu|bo dem|tien do)/ },
+      { k: 'links', re: /(trang web|lien ket|link)/ }
+    ];
+    const hit = map.find((x) => x.re.test(fHint));
+    if (hit) {
+      return { reply: hit.k === 'all' ? 'Đã hiện tất cả thẻ.' : `Đã lọc xem nhóm ${fHint}.`, actions: [{ type: 'set_filter', t: hit.k }], confidence: 'high' };
+    }
+  }
+
+  // Page management: rename / delete / create / switch
+  const renamePageMatch = text.match(/^(?:đổi|doi|sửa|sua)\s+tên\s+(?:trang|không gian|khong gian)(?:\s+này|\s+nay|\s+hiện tại|\s+hien tai)?\s+(?:thành|thanh|sang|làm|lam)\s+(.+)$/i);
+  if (renamePageMatch) {
+    const nextTitle = renamePageMatch[1].trim();
+    return {
+      reply: `Đã đổi tên trang thành "${nextTitle}".`,
+      actions: [{ type: 'rename_page', id: activePage?.id || '', t: nextTitle }],
+      confidence: 'high'
+    };
+  }
+
+  const delPageMatch = text.match(/^(?:xóa|xoa|gỡ|go)\s+(?:trang|không gian|khong gian)\s+(.+)$/i);
+  if (delPageMatch) {
+    const target = findPageByHint(st.pages, delPageMatch[1].trim());
+    if (!target) return { reply: `Chưa tìm thấy trang "${delPageMatch[1].trim()}".`, actions: [], confidence: 'high' };
+    if (st.pages.length <= 1) return { reply: 'Cần giữ lại ít nhất 1 trang.', actions: [], confidence: 'high' };
+    return { reply: `Đã xóa trang "${target.title}".`, actions: [{ type: 'delete_page', id: target.id }], confidence: 'high' };
+  }
+
   const createPageMatch = text.match(/^(?:tạo|tao|thêm|them|mở|mo)\s+(?:trang|không gian|khong gian)\s+(?:mới\s+|moi\s+)?:?\s*(.+)$/i);
   if (createPageMatch) {
     const title = createPageMatch[1].trim();
@@ -139,46 +495,169 @@ function parseOfflineCommand(rawText) {
     if (existing) {
       return {
         reply: `Đã chuyển sang trang "${existing.title}".`,
-        actions: [{ type: 'select_page', pageId: existing.id }]
+        actions: [{ type: 'select_page', id: existing.id }],
+        confidence: 'high'
       };
     }
     return {
       reply: `Đã tạo trang mới "${title}".`,
-      actions: [{ type: 'create_page', title, icon: '◇' }]
+      actions: [{ type: 'create_page', t: title, pl: '◇' }],
+      confidence: 'high'
     };
   }
 
-  const switchPageMatch = text.match(/^(?:chuyển|chuyen|qua|về|ve|sang)\s+(?:trang|không gian|khong gian)\s+(.+)$/i);
+  const switchPageMatch = text.match(/^(?:chuyển|chuyen|qua|về|ve|sang|mở|mo)\s+(?:trang|không gian|khong gian)\s+(.+)$/i);
   if (switchPageMatch) {
-    const hint = norm(switchPageMatch[1]);
-    const target = st.pages.find((p) => norm(p.title).includes(hint) || hint.includes(norm(p.title)));
+    const target = findPageByHint(st.pages, switchPageMatch[1].trim());
     if (target) {
       return {
         reply: `Đã chuyển sang trang "${target.title}".`,
-        actions: [{ type: 'select_page', pageId: target.id }]
+        actions: [{ type: 'select_page', id: target.id }],
+        confidence: 'high'
       };
     }
-    return { reply: `Chưa tìm thấy trang "${switchPageMatch[1]}".`, actions: [] };
+    return { reply: `Chưa tìm thấy trang "${switchPageMatch[1].trim()}".`, actions: [], confidence: 'high' };
   }
 
   // Theme switch (Day / Night)
   if (/(theme|bang mau|mau nen|che do|giao dien|doi mau|chuyen sang|ban ngay|ban dem|buoi sang|buoi toi)/.test(n) ||
       ['ngay', 'dem', 'sang', 'toi', 'cat am', 'dem go'].some((k) => n === k)) {
     if (/(ban dem|che do dem|che do toi|giao dien toi|buoi toi|dark|night|dem go|go am|xam da)/.test(n) || n === 'dem' || n === 'toi') {
-      return { reply: 'Đã chuyển sang chế độ Ban đêm.', actions: [{ type: 'set_theme', theme: 'warm-wood' }] };
+      return { reply: 'Đã chuyển sang chế độ Ban đêm.', actions: [{ type: 'set_theme', t: 'warm-wood' }], confidence: 'high' };
     }
     if (/(ban ngay|che do ngay|che do sang|giao dien sang|buoi sang|light|day|cat am|reu|xanh khoi)/.test(n) || n === 'ngay' || n === 'sang') {
-      return { reply: 'Đã chuyển sang chế độ Ban ngày.', actions: [{ type: 'set_theme', theme: 'sand-moss' }] };
+      return { reply: 'Đã chuyển sang chế độ Ban ngày.', actions: [{ type: 'set_theme', t: 'sand-moss' }], confidence: 'high' };
     }
   }
 
   // Change icon
-  const iconMatch = text.match(/^(?:đổi|doi)\s+(?:icon|biểu tượng|bieu tuong)\s+(.+?)\s+(?:thành|thanh|sang)\s+(\S+)$/i);
+  const iconMatch = text.match(/^(?:đổi|doi)\s+(?:icon|biểu tượng|bieu tuong)\s+(?:thẻ\s+|the\s+)?(.+?)\s+(?:thành|thanh|sang)\s+(\S+)$/i);
   if (iconMatch) {
     const target = findBlockByHint(blocks, iconMatch[1]);
     return target
-      ? { reply: `Đã đổi biểu tượng cho thẻ "${target.title}".`, actions: [{ type: 'set_icon', blockId: target.id, icon: iconMatch[2].slice(0, 8) }] }
-      : { reply: `Không tìm thấy thẻ nào khớp "${iconMatch[1]}".`, actions: [] };
+      ? { reply: `Đã đổi biểu tượng cho thẻ "${target.title}".`, actions: [{ type: 'set_icon', id: target.id, pl: iconMatch[2].slice(0, 8) }], confidence: 'high' }
+      : { reply: `Không tìm thấy thẻ nào khớp "${iconMatch[1]}".`, actions: [], confidence: 'high' };
+  }
+
+  // Clear completed todos
+  if (/(don|xoa)\s+(?:het\s+|tat ca\s+|cac\s+)?(?:viec|muc)\s+(?:da\s+)?(?:xong|hoan thanh)/.test(n)) {
+    return { reply: 'Đã dọn các việc đã hoàn thành.', actions: [{ type: 'clear_done' }], confidence: 'high' };
+  }
+
+  // Rename block
+  const renameBlockMatch = text.match(/^(?:đổi|doi|sửa|sua)\s+tên\s+(?:thẻ\s+|the\s+)?(.+?)\s+(?:thành|thanh|sang)\s+(.+)$/i);
+  if (renameBlockMatch && !/^(việc|viec|mục|muc)\b/i.test(renameBlockMatch[1].trim())) {
+    const target = findBlockByHint(blocks, renameBlockMatch[1].trim());
+    if (target) {
+      return {
+        reply: `Đã đổi tên thẻ "${target.title}" thành "${renameBlockMatch[2].trim()}".`,
+        actions: [{ type: 'rename_block', id: target.id, t: renameBlockMatch[2].trim() }],
+        confidence: 'high'
+      };
+    }
+  }
+
+  // Resize block
+  const resizeMatch = n.match(/^(?:thu nho|phong to|doi co|kich thuoc)\s+(?:the\s+)?(.+?)\s+(nho|vua|rong|lon|sm|md|lg)$/);
+  if (resizeMatch) {
+    const target = findBlockByHint(blocks, resizeMatch[1]);
+    const spanMap = { nho: 'sm', sm: 'sm', vua: 'md', md: 'md', rong: 'lg', lon: 'lg', lg: 'lg' };
+    if (target && spanMap[resizeMatch[2]]) {
+      return {
+        reply: `Đã đổi kích thước thẻ "${target.title}".`,
+        actions: [{ type: 'resize_block', id: target.id, t: spanMap[resizeMatch[2]] }],
+        confidence: 'high'
+      };
+    }
+  }
+
+  // Untick todo item (MUST run before tick/done)
+  if (/^(bo tick|bo danh dau|chua xong|hoan tac viec|bo chon)\s+/.test(n)) {
+    const matchText = text.replace(/^(?:bỏ tick|bo tick|bỏ đánh dấu|bo danh dau|chưa xong|chua xong|hoàn tác việc|hoan tac viec|bỏ chọn|bo chon)\s+(?:mục\s+|việc\s+|muc\s+|viec\s+)?/i, '').trim();
+    for (const blk of blocks.filter((b) => b.type === 'todo')) {
+      const item = findItemByHint(blk.data.items, matchText, (it) => it.text);
+      if (item) {
+        return {
+          reply: `Đã bỏ đánh dấu "${item.text}".`,
+          actions: [{ type: 'toggle_todo', id: blk.id, m: item.id, d: false }],
+          confidence: 'high'
+        };
+      }
+    }
+    return { reply: `Không tìm thấy mục việc khớp "${matchText}".`, actions: [], confidence: 'high' };
+  }
+
+  // Edit todo item text
+  const editTodoMatch = text.match(/^(?:sửa|sua|đổi|doi)\s+(?:việc|viec|mục|muc)\s+(.+?)\s+(?:thành|thanh|sang)\s+(.+)$/i);
+  if (editTodoMatch) {
+    const oldHint = editTodoMatch[1].trim();
+    const newText = editTodoMatch[2].trim();
+    for (const blk of blocks.filter((b) => b.type === 'todo')) {
+      const item = findItemByHint(blk.data.items, oldHint, (it) => it.text);
+      if (item) {
+        return {
+          reply: `Đã sửa việc thành "${newText}".`,
+          actions: [{ type: 'edit_todo', id: blk.id, m: item.id, t: newText }],
+          confidence: 'high'
+        };
+      }
+    }
+    return { reply: `Không tìm thấy việc "${oldHint}" để sửa.`, actions: [], confidence: 'high' };
+  }
+
+  // Reschedule / change time of schedule item
+  const rescheduleMatch = text.match(/^(?:dời|doi|đổi giờ|doi gio|chuyển giờ|chuyen gio|sửa lịch|sua lich)\s+(?:lịch\s+|lich\s+)?(.+?)\s+(?:sang|thành|thanh|lúc|luc|về|ve)\s+(.+)$/i);
+  if (rescheduleMatch) {
+    const hint = rescheduleMatch[1].trim();
+    const targetTimeInfo = extractTimeFromText(rescheduleMatch[2]);
+    const oldTimeInfo = extractTimeFromText(hint);
+    if (targetTimeInfo) {
+      for (const blk of blocks.filter((b) => b.type === 'schedule')) {
+        const item = oldTimeInfo
+          ? blk.data.items.find((it) => it.time === oldTimeInfo.time)
+          : findItemByHint(blk.data.items, hint, (it) => it.title);
+        if (item) {
+          return {
+            reply: `Đã dời "${item.title}" sang ${targetTimeInfo.time}.`,
+            actions: [{ type: 'update_schedule', id: blk.id, m: item.id, tm: targetTimeInfo.time }],
+            confidence: 'high'
+          };
+        }
+      }
+      return { reply: `Chưa tìm thấy lịch "${hint}" để dời giờ.`, actions: [], confidence: 'high' };
+    }
+  }
+
+  // Delete specific todo / schedule / link item (before generic delete_block)
+  const delItemMatch = text.match(/^(?:xóa|xoa|gỡ|go|bỏ|bo)\s+(việc|viec|mục|muc|lịch|lich|link|liên kết|lien ket|trang web)\s+(.+)$/i);
+  if (delItemMatch) {
+    const kind = norm(delItemMatch[1]);
+    const hint = delItemMatch[2].trim();
+    if (kind === 'viec' || kind === 'muc') {
+      for (const blk of blocks.filter((b) => b.type === 'todo')) {
+        const item = findItemByHint(blk.data.items, hint, (it) => it.text);
+        if (item) {
+          return { reply: `Đã xóa việc "${item.text}".`, actions: [{ type: 'delete_todo', id: blk.id, m: item.id }], confidence: 'high' };
+        }
+      }
+    } else if (kind === 'lich') {
+      const tInfo = extractTimeFromText(hint);
+      for (const blk of blocks.filter((b) => b.type === 'schedule')) {
+        const item = tInfo
+          ? blk.data.items.find((it) => it.time === tInfo.time)
+          : findItemByHint(blk.data.items, hint, (it) => it.title);
+        if (item) {
+          return { reply: `Đã xóa lịch ${item.time} "${item.title}".`, actions: [{ type: 'delete_schedule', id: blk.id, m: item.id }], confidence: 'high' };
+        }
+      }
+    } else {
+      for (const blk of blocks.filter((b) => b.type === 'links')) {
+        const item = findItemByHint(blk.data.items, hint, (it) => `${it.label} ${extractDomain(it.url)}`);
+        if (item) {
+          return { reply: `Đã xóa liên kết "${item.label}".`, actions: [{ type: 'delete_link', id: blk.id, m: item.id }], confidence: 'high' };
+        }
+      }
+    }
   }
 
   // Delete block
@@ -186,25 +665,49 @@ function parseOfflineCommand(rawText) {
     const targetHint = text.replace(/^(xóa|xoa|gỡ|go|bỏ|bo)\s+(thẻ\s+|the\s+)?/i, '').trim();
     const target = findBlockByHint(blocks, targetHint);
     return target
-      ? { reply: `Đã xóa thẻ "${target.title}". Nhấn Hoàn tác nếu lỡ tay.`, actions: [{ type: 'delete_block', blockId: target.id }] }
-      : { reply: `Chưa tìm thấy thẻ "${targetHint}" để xóa.`, actions: [] };
+      ? { reply: `Đã xóa thẻ "${target.title}". Nhấn Hoàn tác nếu lỡ tay.`, actions: [{ type: 'delete_block', id: target.id }], confidence: 'high' }
+      : { reply: `Chưa tìm thấy thẻ "${targetHint}" để xóa.`, actions: [], confidence: 'high' };
   }
 
   // Toggle todo item done
   if (/^(tick|danh dau|xong|hoan thanh)\s+/.test(n)) {
     const matchText = text.replace(/^(tick|đánh dấu|danh dau|xong|hoàn thành|hoan thanh)\s+(mục\s+|việc\s+|muc\s+|viec\s+)?/i, '').trim();
     for (const blk of blocks.filter((b) => b.type === 'todo')) {
-      const item = blk.data.items.find((it) => norm(it.text).includes(norm(matchText)) || norm(matchText).includes(norm(it.text)));
+      const item = findItemByHint(blk.data.items, matchText, (it) => it.text);
       if (item) {
-        return { reply: `Đã hoàn thành "${item.text}".`, actions: [{ type: 'toggle_todo', blockId: blk.id, itemId: item.id, done: true }] };
+        return { reply: `Đã hoàn thành "${item.text}".`, actions: [{ type: 'toggle_todo', id: blk.id, m: item.id, d: true }], confidence: 'high' };
       }
     }
-    return { reply: `Không tìm thấy mục việc khớp "${matchText}".`, actions: [] };
+    return { reply: `Không tìm thấy mục việc khớp "${matchText}".`, actions: [], confidence: 'high' };
+  }
+
+  // Reset / set counter value or target
+  const resetCounterMatch = text.match(/^(?:đặt lại|dat lai|reset)\s+(?:mục tiêu\s+|muc tieu\s+|bộ đếm\s+|bo dem\s+)?(.*)$/i);
+  if (resetCounterMatch) {
+    const blk = findBlockByHint(blocks, resetCounterMatch[1].trim(), 'counter');
+    if (blk) {
+      return { reply: `Đã đặt lại "${blk.title}" về 0.`, actions: [{ type: 'set_counter', id: blk.id, n: 0 }], confidence: 'high' };
+    }
+  }
+
+  const setTargetMatch = text.match(/^(?:đặt|dat|sửa|sua|đổi|doi)\s+(?:mục tiêu|muc tieu)\s+(?:cho\s+|của\s+|cua\s+)?(.*?)\s*(?:thành|thanh|là|la|:|=)\s*(\d+(?:[.,]\d+)?)\s*([^\d,;]*)$/i);
+  if (setTargetMatch) {
+    const hint = setTargetMatch[1].trim();
+    const targetVal = clampNum(setTargetMatch[2].replace(',', '.'), 0, 0, 1e8);
+    const unit = setTargetMatch[3].trim();
+    const blk = findBlockByHint(blocks, hint, 'counter');
+    if (blk) {
+      return {
+        reply: `Đã đặt mục tiêu "${blk.title}" là ${targetVal}${unit ? ` ${unit}` : ''}.`,
+        actions: [{ type: 'set_counter', id: blk.id, g: targetVal, u: unit || undefined }],
+        confidence: 'high'
+      };
+    }
   }
 
   // Adjust counter (+ / -)
-  const incMatch = text.match(/^(tăng|tang|cộng|cong|thêm|them|\+|giảm|giam|trừ|tru|-)\s+(.+)$/i);
-  if (incMatch && /(tăng|tang|cộng|cong|giảm|giam|trừ|tru|\+|-)/i.test(incMatch[1])) {
+  const incMatch = text.match(/^(tăng|tang|cộng|cong|giảm|giam|trừ|tru|\+|-)\s+(.+)$/i);
+  if (incMatch) {
     const isMinus = /^(giảm|giam|trừ|tru|-)$/i.test(incMatch[1]);
     const rest = incMatch[2].trim();
     const numMatch = rest.match(/(\d+(?:[.,]\d+)?)/);
@@ -214,7 +717,8 @@ function parseOfflineCommand(rawText) {
     if (counterBlk) {
       return {
         reply: `Đã ${isMinus ? 'giảm' : 'tăng'} ${Math.abs(amount)} cho "${counterBlk.title}".`,
-        actions: [{ type: 'adjust_counter', blockId: counterBlk.id, delta: isMinus ? -Math.abs(amount) : Math.abs(amount) }]
+        actions: [{ type: 'adjust_counter', id: counterBlk.id, n: isMinus ? -Math.abs(amount) : Math.abs(amount) }],
+        confidence: 'high'
       };
     }
   }
@@ -232,18 +736,20 @@ function parseOfflineCommand(rawText) {
       if (existingLinks && !/^(tạo|tao)\s+(thẻ|the)/i.test(text)) {
         return {
           reply: `Đã thêm trang web vào "${existingLinks.title}".`,
-          actions: [{ type: 'add_link', blockId: existingLinks.id, label, url: safeUrl }]
+          actions: [{ type: 'add_link', id: existingLinks.id, t: label, u: safeUrl }],
+          confidence: 'high'
         };
       }
       return {
         reply: 'Đã tạo thẻ Trang web hay dùng mới.',
         actions: [{
           type: 'create_block',
-          blockType: 'links',
-          title: 'Trang web hay dùng',
-          icon: '⌁',
-          data: { items: [{ id: uid('lk'), label, url: safeUrl }] }
-        }]
+          bt: 'links',
+          t: 'Trang web hay dùng',
+          pl: '⌁',
+          it: [`${label || extractDomain(safeUrl)}|${safeUrl}`]
+        }],
+        confidence: 'high'
       };
     }
   }
@@ -264,12 +770,15 @@ function parseOfflineCommand(rawText) {
       reply: `Đã tạo thẻ "${title}"${target > 0 ? ` (mục tiêu ${target}${unit ? ` ${unit}` : ''})` : ''}.`,
       actions: [{
         type: 'create_block',
-        blockType: 'counter',
-        title,
-        icon: '№',
-        span: 'sm',
-        data: { value: 0, step: 1, target, unit }
-      }]
+        bt: 'counter',
+        t: title,
+        pl: '№',
+        m: 'sm',
+        n: 0,
+        g: target,
+        u: unit
+      }],
+      confidence: 'high'
     };
   }
 
@@ -286,25 +795,28 @@ function parseOfflineCommand(rawText) {
     if (existingSched && !/^(tạo|tao)\s+(thẻ|the)/i.test(text)) {
       return {
         reply: `Đã thêm lịch ${timeInfo.time} vào "${existingSched.title}".`,
-        actions: [{ type: 'add_schedule', blockId: existingSched.id, time: timeInfo.time, title: cleanedTitle, place: '' }]
+        actions: [{ type: 'add_schedule', id: existingSched.id, tm: timeInfo.time, t: cleanedTitle, pl: '' }],
+        confidence: 'high'
       };
     }
     return {
       reply: `Đã tạo Thời gian biểu với lịch lúc ${timeInfo.time}.`,
       actions: [{
         type: 'create_block',
-        blockType: 'schedule',
-        title: 'Thời gian biểu',
-        icon: '◷',
-        data: { items: [{ id: uid('sc'), time: timeInfo.time, title: cleanedTitle, place: '' }] }
-      }]
+        bt: 'schedule',
+        t: 'Thời gian biểu',
+        pl: '◷',
+        it: [`${timeInfo.time}|${cleanedTitle}`]
+      }],
+      confidence: 'high'
     };
   }
 
   // Todo list creation or add item
-  if (/(danh sach viec|viec can lam|viec|todo|checklist|danh sach|can lam)/.test(n)) {
+  if (/^(?:(?:tao|them|lap)\s+)?(?:the\s+)?(?:danh sach viec|viec can lam|todo|checklist)/.test(n) ||
+      /^(them)\s+(viec|muc)\s+/.test(n)) {
     const rawBody = text
-      .replace(/^(?:(?:tạo|tao|thêm|them|lập|lap)\s+)?(?:thẻ\s+|the\s+)?(?:danh sách việc|danh sach viec|danh sách\s+|danh sach\s+)?(?:việc cần làm|viec can lam|việc|viec|todo|checklist|cần làm|can lam)\s*:?\s*/i, '')
+      .replace(/^(?:(?:tạo|tao|thêm|them|lập|lap)\s+)?(?:thẻ\s+|the\s+)?(?:danh sách việc|danh sach viec|danh sách\s+|danh sach\s+)?(?:việc cần làm|viec can lam|việc|viec|mục|muc|todo|checklist|cần làm|can lam)\s*:?\s*/i, '')
       .trim();
 
     if (/^(them|thêm)\s+(viec|việc|muc|mục)\s+/i.test(text) && rawBody && !rawBody.includes(',') && !rawBody.includes(';')) {
@@ -312,7 +824,8 @@ function parseOfflineCommand(rawText) {
       if (existingTodo) {
         return {
           reply: `Đã thêm "${rawBody}" vào "${existingTodo.title}".`,
-          actions: [{ type: 'add_todo', blockId: existingTodo.id, text: rawBody }]
+          actions: [{ type: 'add_todo', id: existingTodo.id, t: rawBody }],
+          confidence: 'high'
         };
       }
     }
@@ -322,16 +835,29 @@ function parseOfflineCommand(rawText) {
       reply: parts.length > 0 ? `Đã tạo Danh sách việc (${parts.length} việc).` : 'Đã tạo Danh sách việc trống.',
       actions: [{
         type: 'create_block',
-        blockType: 'todo',
-        title: 'Danh sách việc',
-        icon: '○',
-        data: { items: parts.map((p) => ({ id: uid('td'), text: p, done: false })) }
-      }]
+        bt: 'todo',
+        t: 'Danh sách việc',
+        pl: '○',
+        it: parts
+      }],
+      confidence: 'high'
     };
   }
 
-  // Note creation
-  if (/(so ghi chu|ghi chu|note|luu y|viet)/.test(n)) {
+  // Note creation / append
+  if (/^(ghi them|viet them|noi them)\s+/.test(n)) {
+    const body = text.replace(/^(?:ghi thêm|ghi them|viết thêm|viet them|nối thêm|noi them)\s+(?:vào\s+|vao\s+)?(?:ghi chú\s+|ghi chu\s+|sổ ghi chú\s+|so ghi chu\s+)?:?\s*/i, '').trim();
+    if (body) {
+      const existingNote = blocks.find((b) => b.type === 'note');
+      return {
+        reply: existingNote ? `Đã nối thêm vào "${existingNote.title}".` : 'Đã tạo Sổ ghi chú mới.',
+        actions: [{ type: 'update_note', id: existingNote?.id || '', t: body, m: 'append' }],
+        confidence: 'high'
+      };
+    }
+  }
+
+  if (/^(?:(?:tao|them|viet|luu)\s+)?(?:the\s+)?(?:so ghi chu|ghi chu|note|luu y)(?:\s*:|\s+|$)/.test(n)) {
     const body = text
       .replace(/^(?:(?:tạo|tao|thêm|them|viết|viet|lưu|luu)\s+)?(?:thẻ\s+|the\s+)?(?:sổ ghi chú|so ghi chu|ghi chú|ghi chu|note|lưu ý|luu y)\s*:?\s*/i, '')
       .trim();
@@ -339,47 +865,95 @@ function parseOfflineCommand(rawText) {
       reply: 'Đã tạo Sổ ghi chú mới.',
       actions: [{
         type: 'create_block',
-        blockType: 'note',
-        title: 'Sổ ghi chú',
-        icon: '§',
-        data: { text: body }
-      }]
+        bt: 'note',
+        t: 'Sổ ghi chú',
+        pl: '§',
+        it: body ? [body] : []
+      }],
+      confidence: 'high'
     };
   }
 
+  // Unrecognized freeform text -> low confidence (routed to Gemini Helium when connected!)
   return {
     reply: 'Đã lưu vào một thẻ Sổ ghi chú nhanh (chạy trên máy).',
     actions: [{
       type: 'create_block',
-      blockType: 'note',
-      title: 'Sổ ghi chú',
-      icon: '§',
-      data: { text }
-    }]
+      bt: 'note',
+      t: 'Sổ ghi chú',
+      pl: '§',
+      it: [text]
+    }],
+    confidence: 'low'
   };
 }
 
-function buildMinimalContext(state) {
-  if (state.aiPrivacyStrict) {
+function parseOfflineCommand(rawText) {
+  const text = rawText.trim();
+  if (!text) return { reply: 'Bạn hãy nhập một câu lệnh tiếng Việt ngắn.', actions: [], confidence: 'high' };
+
+  const clauseSplitRe = /\s+(?:rồi|sau đó|sau do|;\s*hoặc|&&)\s+|\s+và\s+(?=(?:tạo|tao|thêm|them|xóa|xoa|gỡ|go|đổi|doi|sửa|sua|chuyển|chuyen|sang|tick|đánh dấu|danh dau|bỏ tick|bo tick|bỏ đánh dấu|bo danh dau|xong|dời|tăng|tang|giảm|giam|cộng|cong|trừ|tru|đặt|dat|dọn|don|lọc|loc|hoàn tác|hoan tac|làm lại|lam lai|mở|mo)\b)/i;
+  const parts = text.split(clauseSplitRe).map((s) => s.trim()).filter(Boolean);
+
+  if (parts.length > 1 && parts.length <= 5) {
+    const parsedParts = parts.map((p) => parseSingleOfflineClause(p));
+    if (parsedParts.every((p) => p.confidence === 'high')) {
+      return {
+        reply: parsedParts.map((p) => p.reply).join(' '),
+        actions: parsedParts.flatMap((p) => p.actions),
+        confidence: 'high'
+      };
+    }
+    // Partial match across multi-clause -> let cloud AI handle holistically
     return {
-      privacy: 'strict',
-      currentTheme: state.theme,
-      note: 'Người dùng bật chế độ riêng tư tối đa; nội dung thẻ hiện có được giữ kín trên thiết bị.'
+      reply: parsedParts[0].reply,
+      actions: [{
+        type: 'create_block',
+        bt: 'note',
+        t: 'Sổ ghi chú',
+        pl: '§',
+        it: [text]
+      }],
+      confidence: 'low'
     };
   }
-  const activeBlocks = getActiveBlocks(state);
+
+  return parseSingleOfflineClause(text);
+}
+
+function buildCompactContext(state) {
+  const page = getActivePage(state);
+  if (state.aiPrivacyStrict) {
+    return {
+      p: page?.title || 'Trang hôm nay',
+      th: state.theme === 'warm-wood' ? 'night' : 'day',
+      strict: 1
+    };
+  }
+
+  const now = new Date();
+  const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const blocks = getActiveBlocks(state).slice(0, 30);
+
   return {
-    privacy: 'standard',
-    currentTheme: state.theme,
-    pages: state.pages.slice(0, 20).map((p) => ({ id: p.id, title: p.title })),
-    blocks: activeBlocks.slice(0, 40).map((b) => ({
-      id: b.id,
-      type: b.type,
-      title: b.title,
-      items: Array.isArray(b.data?.items)
-        ? b.data.items.slice(0, 20).map((it) => it.text || it.title || it.label || '').filter(Boolean)
-        : undefined
-    }))
+    now: nowHHMM,
+    p: page?.title || '',
+    pg: state.pages.slice(0, 12).map((p) => `${p.id}:${p.title}`),
+    b: blocks.map((b) => {
+      const entry = { i: b.id, k: b.type, t: b.title };
+      if (b.type === 'note' && b.data?.text) {
+        entry.v = String(b.data.text).slice(0, 140);
+      } else if (b.type === 'todo' && Array.isArray(b.data?.items)) {
+        entry.it = b.data.items.slice(0, 20).map((x) => `${x.done ? 1 : 0}:${x.text}`);
+      } else if (b.type === 'schedule' && Array.isArray(b.data?.items)) {
+        entry.it = b.data.items.slice(0, 15).map((x) => `${x.time}|${x.title}${x.place ? `@${x.place}` : ''}`);
+      } else if (b.type === 'counter' && b.data) {
+        entry.v = { v: b.data.value, g: b.data.target, u: b.data.unit };
+      } else if (b.type === 'links' && Array.isArray(b.data?.items)) {
+        entry.it = b.data.items.slice(0, 15).map((x) => `${x.label}|${extractDomain(x.url)}`);
+      }
+      return entry;
+    })
   };
 }
 
@@ -397,154 +971,305 @@ function extractJsonObject(rawText) {
   }
 }
 
+function extractInteractionsText(payload) {
+  if (typeof payload?.output_text === 'string' && payload.output_text.trim()) {
+    return payload.output_text;
+  }
+  const steps = Array.isArray(payload?.steps)
+    ? payload.steps
+    : (Array.isArray(payload?.interaction?.steps) ? payload.interaction.steps : []);
+  const chunks = [];
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step?.type === 'model_output' && Array.isArray(step.content)) {
+      const text = step.content
+        .filter((c) => c?.type === 'text' && typeof c.text === 'string')
+        .map((c) => c.text)
+        .join('');
+      if (text) chunks.unshift(text);
+    } else if (chunks.length > 0) {
+      break;
+    }
+  }
+  return chunks.join('');
+}
+
+function extractUsageTokens(usageObj) {
+  if (!usageObj || typeof usageObj !== 'object') return 0;
+  const total = usageObj.total_tokens ?? usageObj.totalTokenCount;
+  if (Number.isFinite(Number(total)) && Number(total) > 0) return Number(total);
+  const sum =
+    Number(usageObj.input_tokens ?? usageObj.promptTokenCount ?? 0) +
+    Number(usageObj.output_tokens ?? usageObj.candidatesTokenCount ?? 0) +
+    Number(usageObj.thought_tokens ?? usageObj.thoughtsTokenCount ?? 0);
+  return Number.isFinite(sum) && sum > 0 ? sum : 0;
+}
+
+function normalizeAction(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const op = raw.op || raw.type;
+  if (typeof op !== 'string' || !VALID_OPS.includes(op)) return null;
+  return {
+    type: op,
+    id: raw.id ?? raw.blockId ?? raw.pageId ?? '',
+    bt: raw.bt ?? raw.blockType ?? '',
+    t: raw.t ?? raw.title ?? raw.text ?? raw.label ?? raw.theme ?? raw.span ?? raw.layout ?? raw.filter ?? '',
+    m: raw.m ?? raw.match ?? raw.itemId ?? raw.mode ?? raw.span ?? '',
+    tm: raw.tm ?? raw.time ?? '',
+    pl: raw.pl ?? raw.place ?? raw.icon ?? '',
+    u: raw.u ?? raw.url ?? raw.unit ?? '',
+    n: raw.n ?? raw.delta ?? raw.value,
+    g: raw.g ?? raw.target,
+    d: raw.d !== undefined ? raw.d : raw.done,
+    it: Array.isArray(raw.it) ? raw.it : (Array.isArray(raw.items) ? raw.items : null),
+    rawData: raw.data && typeof raw.data === 'object' ? raw.data : null
+  };
+}
+
+function normalizePlan(raw) {
+  if (!raw || typeof raw !== 'object') return { reply: '', actions: [] };
+  const reply = typeof raw.r === 'string'
+    ? raw.r
+    : (typeof raw.reply === 'string' ? raw.reply : '');
+  const list = Array.isArray(raw.a)
+    ? raw.a
+    : (Array.isArray(raw.actions) ? raw.actions : []);
+  return {
+    reply,
+    actions: list.map(normalizeAction).filter(Boolean)
+  };
+}
+
+function looksLikeReadOrEditExisting(text) {
+  const n = norm(text);
+  return /(viec|lich|the|muc tieu|ghi chu|sua|doi|tom tat|xoa|tim|con |chua xong|danh sach)/.test(n);
+}
+
+async function callLegacyGenerateContent(promptText, context, model, sessionKey) {
+  const fallbackSys =
+    `${COMPACT_SYSTEM_PROMPT}\nTrả về JSON duy nhất: {"r":"...","a":[{"op":"${VALID_OPS.join('|')}","id":"","bt":"","t":"","m":"","tm":"","pl":"","u":"","n":0,"g":0,"d":true,"it":[]}]}`;
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': sessionKey
+    },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: fallbackSys }] },
+      contents: [{ role: 'user', parts: [{ text: `Ctx:${JSON.stringify(context)}\nCmd:${promptText}` }] }],
+      generationConfig: { responseMimeType: 'application/json' }
+    })
+  });
+  if (!res.ok) throw new Error(`Gemini API trả về lỗi HTTP ${res.status}.`);
+  const payload = await res.json();
+  const rawText = (payload?.candidates?.[0]?.content?.parts || [])
+    .filter((p) => typeof p?.text === 'string')
+    .map((p) => p.text)
+    .join('');
+  return {
+    plan: normalizePlan(extractJsonObject(rawText)),
+    tokensUsed: extractUsageTokens(payload?.usageMetadata)
+  };
+}
+
 async function callRemoteAi(promptText, cfg) {
   const state = getState();
-  const context = buildMinimalContext(state);
-  const systemInstruction = `Bạn là "Gemini con", trợ lý tiếng Việt cho ứng dụng không gian làm việc tối giản LifeOS.\n${ACTION_SCHEMA_GUIDE}`;
+  const context = buildCompactContext(state);
+  const model = normalizeModelId(cfg.model);
+  const cacheKey = `${model}|${JSON.stringify(context)}|${norm(promptText)}`;
 
+  if (responseCache.has(cacheKey)) {
+    return {
+      plan: responseCache.get(cacheKey),
+      tokensUsed: 0,
+      cached: true
+    };
+  }
+
+  let result;
   if (cfg.proxyUrl) {
     const safeProxy = sanitizeHttpsUrl(cfg.proxyUrl);
     if (!safeProxy) throw new Error('Proxy URL không hợp lệ.');
     const res = await fetch(safeProxy, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: promptText, context, schema: ACTION_SCHEMA_GUIDE })
+      body: JSON.stringify({
+        model,
+        prompt: promptText,
+        context,
+        system_instruction: COMPACT_SYSTEM_PROMPT,
+        schema: COMPACT_PLAN_SCHEMA
+      })
     });
     if (!res.ok) throw new Error(`Proxy trả về lỗi HTTP ${res.status}.`);
     const data = await res.json();
-    if (data && typeof data === 'object' && Array.isArray(data.actions)) return data;
-    if (typeof data?.text === 'string') return extractJsonObject(data.text);
-    throw new Error('Dữ liệu từ Proxy không đúng định dạng.');
+    const rawPlan = (data && typeof data === 'object' && (Array.isArray(data.a) || Array.isArray(data.actions)))
+      ? data
+      : (typeof data?.text === 'string' ? extractJsonObject(data.text) : null);
+    if (!rawPlan) throw new Error('Dữ liệu từ Proxy không đúng định dạng.');
+    result = {
+      plan: normalizePlan(rawPlan),
+      tokensUsed: extractUsageTokens(data?.usage || data?.usageMetadata)
+    };
+  } else {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': cfg.sessionKey
+      },
+      body: JSON.stringify({
+        model,
+        store: false,
+        system_instruction: COMPACT_SYSTEM_PROMPT,
+        input: `Ctx:${JSON.stringify(context)}\nCmd:${promptText}`,
+        generation_config: {
+          thinking_level: modelSupportsMinimal(model) ? 'minimal' : 'low',
+          thinking_summaries: 'none'
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: COMPACT_PLAN_SCHEMA
+        }
+      })
+    });
+
+    if (res.status === 400 || res.status === 404) {
+      result = await callLegacyGenerateContent(promptText, context, model, cfg.sessionKey);
+    } else {
+      if (!res.ok) throw new Error(`Gemini API trả về lỗi HTTP ${res.status}.`);
+      const payload = await res.json();
+      const rawText = extractInteractionsText(payload);
+      result = {
+        plan: normalizePlan(extractJsonObject(rawText)),
+        tokensUsed: extractUsageTokens(payload?.usage || payload?.interaction?.usage)
+      };
+    }
   }
 
-  const model = encodeURIComponent(cfg.model || 'gemini-2.5-flash');
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': cfg.sessionKey
-    },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemInstruction }] },
-      contents: [{ role: 'user', parts: [{ text: `Ngữ cảnh: ${JSON.stringify(context)}\nLệnh: ${promptText}` }] }],
-      generationConfig: { responseMimeType: 'application/json', temperature: 0.2 }
-    })
-  });
-  if (!res.ok) throw new Error(`Gemini API trả về lỗi HTTP ${res.status}.`);
-  const payload = await res.json();
-  return extractJsonObject(payload?.candidates?.[0]?.content?.parts?.[0]?.text || '');
+  const hasNonCacheable = result.plan.actions.some((a) => NON_CACHEABLE_OPS.has(a.type));
+  if (!hasNonCacheable) {
+    if (responseCache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = responseCache.keys().next().value;
+      responseCache.delete(oldestKey);
+    }
+    responseCache.set(cacheKey, result.plan);
+  }
+
+  return { ...result, cached: false };
+}
+
+function resolveTargetBlock(act, preferredType = null) {
+  const blocks = getActiveBlocks();
+  if (act.id) {
+    const byId = blocks.find((b) => b.id === act.id && (!preferredType || b.type === preferredType));
+    if (byId) return byId;
+  }
+  if (act.m) {
+    const byMatch = findBlockByHint(blocks, act.m, preferredType);
+    if (byMatch && (!preferredType || byMatch.type === preferredType)) return byMatch;
+  }
+  return preferredType ? blocks.find((b) => b.type === preferredType) || null : null;
 }
 
 function executeValidatedActions(actions) {
   if (!Array.isArray(actions)) return 0;
   let count = 0;
 
-  for (const act of actions.slice(0, 12)) {
-    if (!act || typeof act !== 'object') continue;
+  for (const rawAct of actions.slice(0, 12)) {
+    const act = normalizeAction(rawAct);
+    if (!act) continue;
+
     switch (act.type) {
       case 'create_page': {
-        const title = clampStr(act.title, 80, '').trim() || 'Trang mới';
-        addPage(title, clampStr(act.icon, 24, '◇').trim() || '◇');
+        const title = clampStr(act.t, 80, '').trim() || 'Trang mới';
+        addPage(title, clampStr(act.pl, 24, '◇').trim() || '◇');
         count += 1;
         break;
       }
       case 'select_page': {
-        if (selectPage(act.pageId)) count += 1;
+        const target = findPageByHint(getState().pages, act.id || act.m || act.t);
+        if (target && selectPage(target.id)) count += 1;
+        break;
+      }
+      case 'rename_page': {
+        const pages = getState().pages;
+        const target = act.id ? pages.find((p) => p.id === act.id) : getActivePage();
+        const nextTitle = clampStr(act.t, 80, '').trim();
+        if (target && nextTitle) {
+          updatePageMeta(target.id, { title: nextTitle }, { render: true, recordUndo: true });
+          count += 1;
+        }
+        break;
+      }
+      case 'delete_page': {
+        const pages = getState().pages;
+        if (pages.length <= 1) break;
+        const target = findPageByHint(pages, act.id || act.m || act.t);
+        if (target && removePage(target.id)) count += 1;
         break;
       }
       case 'create_block': {
-        const type = ['note', 'todo', 'schedule', 'counter', 'links'].includes(act.blockType) ? act.blockType : null;
+        const type = ['note', 'todo', 'schedule', 'counter', 'links'].includes(act.bt) ? act.bt : null;
         if (!type) break;
+        let data = act.rawData ? { ...act.rawData } : {};
+        if (type === 'note' && !data.text) {
+          data.text = act.it ? act.it.map((s) => String(s)).join('\n') : '';
+        } else if (type === 'todo' && !Array.isArray(data.items) && act.it) {
+          data.items = act.it
+            .map((s) => clampStr(String(s), 400, '').trim())
+            .filter(Boolean)
+            .map((text) => ({ id: uid('td'), text, done: false }));
+        } else if (type === 'schedule' && !Array.isArray(data.items) && act.it) {
+          data.items = act.it.map(parseScheduleLine).filter(Boolean);
+        } else if (type === 'links' && !Array.isArray(data.items) && act.it) {
+          data.items = act.it.map(parseLinkLine).filter(Boolean);
+        } else if (type === 'counter') {
+          if (act.n !== undefined && act.n !== null && data.value === undefined) data.value = clampNum(act.n, 0, -1e8, 1e8);
+          if (act.g !== undefined && act.g !== null && data.target === undefined) data.target = clampNum(act.g, 0, 0, 1e8);
+          if (act.u && data.unit === undefined) data.unit = clampStr(act.u, 32, '').trim();
+        }
+        const validSpan = ['sm', 'md', 'lg'].includes(act.m) ? act.m : (type === 'counter' ? 'sm' : 'md');
+        const defaultIcon = { note: '§', todo: '○', schedule: '◷', counter: '№', links: '⌁' }[type];
         addBlock(type, {
-          title: clampStr(act.title, 100, ''),
-          icon: clampStr(act.icon, 24, ''),
-          span: ['sm', 'md', 'lg'].includes(act.span) ? act.span : undefined,
-          data: act.data
+          title: clampStr(act.t, 100, ''),
+          icon: clampStr(act.pl, 24, '').trim() || defaultIcon,
+          span: validSpan,
+          data
         });
         count += 1;
         break;
       }
-      case 'add_todo': {
-        const text = clampStr(act.text, 400, '').trim();
-        const target = getActiveBlocks().find((b) => b.id === act.blockId && b.type === 'todo');
-        if (text && target) {
+      case 'rename_block': {
+        const target = resolveTargetBlock(act);
+        const nextTitle = clampStr(act.t, 100, '').trim();
+        if (target && nextTitle) {
           updateBlock(target.id, (blk) => {
-            blk.data.items.push({ id: uid('td'), text, done: false });
+            blk.title = nextTitle;
             return blk;
           });
           count += 1;
         }
         break;
       }
-      case 'toggle_todo': {
-        const target = getActiveBlocks().find((b) => b.id === act.blockId && b.type === 'todo');
-        if (target) {
-          updateBlock(target.id, (blk) => {
-            let item = act.itemId ? blk.data.items.find((x) => x.id === act.itemId) : null;
-            if (!item && act.match) {
-              const m = norm(act.match);
-              item = blk.data.items.find((x) => norm(x.text).includes(m));
-            }
-            if (item) item.done = act.done !== undefined ? Boolean(act.done) : !item.done;
-            return blk;
-          });
-          count += 1;
-        }
-        break;
-      }
-      case 'add_schedule': {
-        const title = clampStr(act.title, 300, '').trim();
-        const target = getActiveBlocks().find((b) => b.id === act.blockId && b.type === 'schedule');
-        if (title && target) {
-          updateBlock(target.id, (blk) => {
-            blk.data.items.push({
-              id: uid('sc'),
-              time: sanitizeTime(act.time),
-              title,
-              place: clampStr(act.place, 160, '').trim()
-            });
-            blk.data.items.sort((a, b) => a.time.localeCompare(b.time));
-            return blk;
-          });
-          count += 1;
-        }
-        break;
-      }
-      case 'adjust_counter': {
-        const target = getActiveBlocks().find((b) => b.id === act.blockId && b.type === 'counter');
-        if (target) {
-          const delta = clampNum(act.delta, 0, -1e6, 1e6);
-          updateBlock(target.id, (blk) => {
-            blk.data.value = clampNum(Number((blk.data.value + delta).toFixed(4)), 0, -1e8, 1e8);
-            return blk;
-          });
-          count += 1;
-        }
-        break;
-      }
-      case 'add_link': {
-        const safeHref = sanitizeUrl(act.url);
-        const target = getActiveBlocks().find((b) => b.id === act.blockId && b.type === 'links');
-        if (safeHref && target) {
-          updateBlock(target.id, (blk) => {
-            blk.data.items.push({
-              id: uid('lk'),
-              label: clampStr(act.label, 140, '').trim(),
-              url: safeHref
-            });
-            return blk;
-          });
+      case 'resize_block': {
+        const target = resolveTargetBlock(act);
+        const candidate = String(act.t || act.m || '').trim();
+        if (target && ['sm', 'md', 'lg'].includes(candidate)) {
+          setBlockSpan(target.id, candidate);
           count += 1;
         }
         break;
       }
       case 'delete_block': {
-        if (removeBlock(act.blockId)) count += 1;
+        const target = resolveTargetBlock(act);
+        if (target && removeBlock(target.id)) count += 1;
         break;
       }
       case 'set_icon': {
-        const icon = clampStr(act.icon, 24, '').trim();
-        const target = getActiveBlocks().find((b) => b.id === act.blockId);
+        const icon = clampStr(act.pl || act.t, 24, '').trim();
+        const target = resolveTargetBlock(act);
         if (icon && target) {
           updateBlock(target.id, (blk) => {
             blk.icon = icon;
@@ -554,15 +1279,281 @@ function executeValidatedActions(actions) {
         }
         break;
       }
+      case 'update_note': {
+        const content = act.it ? act.it.map((s) => String(s)).join('\n') : clampStr(act.t, 10000, '');
+        if (!content.trim()) break;
+        const target = resolveTargetBlock(act, 'note');
+        if (target) {
+          const replaceMode = norm(act.m) === 'replace';
+          updateBlock(target.id, (blk) => {
+            const prev = String(blk.data?.text || '');
+            blk.data.text = replaceMode || !prev.trim() ? content.trim() : `${prev.trimEnd()}\n${content.trim()}`;
+            return blk;
+          });
+        } else {
+          addBlock('note', { title: 'Sổ ghi chú', icon: '§', data: { text: content.trim() } });
+        }
+        count += 1;
+        break;
+      }
+      case 'add_todo': {
+        const additions = [];
+        if (act.t && String(act.t).trim()) additions.push(clampStr(String(act.t), 400, '').trim());
+        if (act.it) {
+          for (const s of act.it) {
+            const v = clampStr(String(s), 400, '').trim();
+            if (v) additions.push(v);
+          }
+        }
+        if (additions.length === 0) break;
+        const target = resolveTargetBlock(act, 'todo');
+        if (target) {
+          updateBlock(target.id, (blk) => {
+            for (const text of additions) blk.data.items.push({ id: uid('td'), text, done: false });
+            return blk;
+          });
+        } else {
+          addBlock('todo', {
+            title: 'Danh sách việc',
+            icon: '○',
+            data: { items: additions.map((text) => ({ id: uid('td'), text, done: false })) }
+          });
+        }
+        count += 1;
+        break;
+      }
+      case 'toggle_todo': {
+        const target = resolveTargetBlock(act, 'todo');
+        if (target) {
+          let changed = false;
+          updateBlock(target.id, (blk) => {
+            let item = act.m ? blk.data.items.find((x) => x.id === act.m) : null;
+            if (!item && (act.m || act.t)) item = findItemByHint(blk.data.items, act.m || act.t, (x) => x.text);
+            if (item) {
+              item.done = act.d !== undefined && act.d !== null ? Boolean(act.d) : !item.done;
+              changed = true;
+            }
+            return blk;
+          });
+          if (changed) count += 1;
+        }
+        break;
+      }
+      case 'edit_todo': {
+        const nextText = clampStr(act.t, 400, '').trim();
+        const target = resolveTargetBlock(act, 'todo');
+        if (target && nextText) {
+          let changed = false;
+          updateBlock(target.id, (blk) => {
+            let item = act.m ? blk.data.items.find((x) => x.id === act.m) : null;
+            if (!item && act.m) item = findItemByHint(blk.data.items, act.m, (x) => x.text);
+            if (item) {
+              item.text = nextText;
+              changed = true;
+            }
+            return blk;
+          });
+          if (changed) count += 1;
+        }
+        break;
+      }
+      case 'delete_todo': {
+        const hint = act.m || act.t;
+        const pools = act.id
+          ? getActiveBlocks().filter((b) => b.id === act.id && b.type === 'todo')
+          : getActiveBlocks().filter((b) => b.type === 'todo');
+        for (const target of pools) {
+          const item = target.data.items.find((x) => x.id === hint) || findItemByHint(target.data.items, hint, (x) => x.text);
+          if (item) {
+            updateBlock(target.id, (blk) => {
+              blk.data.items = blk.data.items.filter((x) => x.id !== item.id);
+              return blk;
+            });
+            count += 1;
+            break;
+          }
+        }
+        break;
+      }
+      case 'clear_done': {
+        const pools = act.id
+          ? getActiveBlocks().filter((b) => b.id === act.id && b.type === 'todo')
+          : getActiveBlocks().filter((b) => b.type === 'todo');
+        for (const target of pools) {
+          if (target.data.items.some((x) => x.done)) {
+            updateBlock(target.id, (blk) => {
+              blk.data.items = blk.data.items.filter((x) => !x.done);
+              return blk;
+            });
+            count += 1;
+          }
+        }
+        break;
+      }
+      case 'add_schedule': {
+        const title = clampStr(act.t, 300, '').trim();
+        if (!title) break;
+        const time = sanitizeTime(act.tm || '08:00');
+        const place = clampStr(act.pl, 160, '').trim();
+        const target = resolveTargetBlock(act, 'schedule');
+        if (target) {
+          updateBlock(target.id, (blk) => {
+            blk.data.items.push({ id: uid('sc'), time, title, place });
+            blk.data.items.sort((a, b) => a.time.localeCompare(b.time));
+            return blk;
+          });
+        } else {
+          addBlock('schedule', {
+            title: 'Thời gian biểu',
+            icon: '◷',
+            data: { items: [{ id: uid('sc'), time, title, place }] }
+          });
+        }
+        count += 1;
+        break;
+      }
+      case 'update_schedule': {
+        const target = resolveTargetBlock(act, 'schedule');
+        if (!target) break;
+        let changed = false;
+        updateBlock(target.id, (blk) => {
+          let item = act.m ? blk.data.items.find((x) => x.id === act.m) : null;
+          if (!item && act.m) {
+            const mTime = extractTimeFromText(act.m);
+            item = mTime
+              ? blk.data.items.find((x) => x.time === mTime.time)
+              : findItemByHint(blk.data.items, act.m, (x) => x.title);
+          }
+          if (item) {
+            if (act.tm) item.time = sanitizeTime(act.tm);
+            if (act.t && String(act.t).trim()) item.title = clampStr(String(act.t), 300, '').trim();
+            if (act.pl) item.place = clampStr(String(act.pl), 160, '').trim();
+            blk.data.items.sort((a, b) => a.time.localeCompare(b.time));
+            changed = true;
+          }
+          return blk;
+        });
+        if (changed) count += 1;
+        break;
+      }
+      case 'delete_schedule': {
+        const hint = act.m || act.t;
+        const tInfo = extractTimeFromText(act.tm || hint);
+        const pools = act.id
+          ? getActiveBlocks().filter((b) => b.id === act.id && b.type === 'schedule')
+          : getActiveBlocks().filter((b) => b.type === 'schedule');
+        for (const target of pools) {
+          const item = target.data.items.find((x) => x.id === hint)
+            || (tInfo ? target.data.items.find((x) => x.time === tInfo.time) : null)
+            || findItemByHint(target.data.items, hint, (x) => x.title);
+          if (item) {
+            updateBlock(target.id, (blk) => {
+              blk.data.items = blk.data.items.filter((x) => x.id !== item.id);
+              return blk;
+            });
+            count += 1;
+            break;
+          }
+        }
+        break;
+      }
+      case 'adjust_counter': {
+        const target = resolveTargetBlock(act, 'counter');
+        if (target) {
+          const delta = clampNum(act.n, 0, -1e6, 1e6);
+          updateBlock(target.id, (blk) => {
+            blk.data.value = clampNum(Number((blk.data.value + delta).toFixed(4)), 0, -1e8, 1e8);
+            return blk;
+          });
+          count += 1;
+        }
+        break;
+      }
+      case 'set_counter': {
+        const target = resolveTargetBlock(act, 'counter');
+        if (target) {
+          updateBlock(target.id, (blk) => {
+            if (act.n !== undefined && act.n !== null && act.n !== '') {
+              blk.data.value = clampNum(act.n, blk.data.value, -1e8, 1e8);
+            }
+            if (act.g !== undefined && act.g !== null && act.g !== '') {
+              blk.data.target = clampNum(act.g, blk.data.target, 0, 1e8);
+            }
+            const nextUnit = act.u || act.pl;
+            if (typeof nextUnit === 'string' && nextUnit.trim()) {
+              blk.data.unit = clampStr(nextUnit, 32, '').trim();
+            }
+            return blk;
+          });
+          count += 1;
+        }
+        break;
+      }
+      case 'add_link': {
+        const safeHref = sanitizeUrl(act.u);
+        if (!safeHref) break;
+        const label = clampStr(act.t, 140, '').trim() || extractDomain(safeHref);
+        const target = resolveTargetBlock(act, 'links');
+        if (target) {
+          updateBlock(target.id, (blk) => {
+            blk.data.items.push({ id: uid('lk'), label, url: safeHref });
+            return blk;
+          });
+        } else {
+          addBlock('links', { title: 'Trang web hay dùng', icon: '⌁', data: { items: [{ id: uid('lk'), label, url: safeHref }] } });
+        }
+        count += 1;
+        break;
+      }
+      case 'delete_link': {
+        const hint = act.m || act.t;
+        const pools = act.id
+          ? getActiveBlocks().filter((b) => b.id === act.id && b.type === 'links')
+          : getActiveBlocks().filter((b) => b.type === 'links');
+        for (const target of pools) {
+          const item = target.data.items.find((x) => x.id === hint)
+            || findItemByHint(target.data.items, hint, (x) => `${x.label} ${extractDomain(x.url)}`);
+          if (item) {
+            updateBlock(target.id, (blk) => {
+              blk.data.items = blk.data.items.filter((x) => x.id !== item.id);
+              return blk;
+            });
+            count += 1;
+            break;
+          }
+        }
+        break;
+      }
       case 'set_theme': {
-        if (typeof act.theme === 'string' && act.theme.trim()) {
-          setTheme(act.theme.trim());
+        const val = String(act.t || '').trim();
+        if (val) {
+          setTheme(val);
+          count += 1;
+        }
+        break;
+      }
+      case 'set_layout': {
+        const val = String(act.t || act.m || '').trim();
+        if (val === 'grid' || val === 'stack') {
+          setLayoutMode(val);
+          count += 1;
+        }
+        break;
+      }
+      case 'set_filter': {
+        const val = String(act.t || act.m || 'all').trim();
+        if (['all', 'note', 'todo', 'schedule', 'counter', 'links'].includes(val)) {
+          setActiveFilter(val);
           count += 1;
         }
         break;
       }
       case 'undo': {
         if (undo()) count += 1;
+        break;
+      }
+      case 'redo': {
+        if (redo()) count += 1;
         break;
       }
       default:
@@ -574,31 +1565,49 @@ function executeValidatedActions(actions) {
 }
 
 export async function runAgentCommand(inputText) {
-  const text = String(inputText || '').trim();
-  if (!text) return { reply: '', mode: getAiModeLabel(), executed: 0 };
+  const raw = String(inputText || '').trim();
+  if (!raw) return { reply: '', mode: getAiModeLabel(), executed: 0, tokensUsed: 0 };
 
   const cfg = getAiConfig();
-  let plan;
-  let mode = 'Trên máy';
+  const isConnected = Boolean(cfg.proxyUrl || cfg.sessionKey);
+  const shortLabel = getModelMeta(cfg.model).shortLabel;
+  const forceCloud = /^(?:ai:\s*|\?)/i.test(raw);
+  const cleanedPrompt = raw.replace(/^ai:\s*/i, '').trim() || raw;
 
-  if (cfg.proxyUrl || cfg.sessionKey) {
-    try {
-      plan = await callRemoteAi(text, cfg);
-      mode = cfg.proxyUrl ? 'Qua máy chủ AI' : 'Đã nối AI';
-    } catch (err) {
-      const fallback = parseOfflineCommand(text);
-      const executed = executeValidatedActions(fallback.actions);
+  // Layer 1: Hybrid Local-First Router (0 tokens for high-confidence Vietnamese commands & Q&A)
+  if (!forceCloud) {
+    const localPlan = parseOfflineCommand(cleanedPrompt);
+    if (!isConnected || (cfg.smartRouting !== false && localPlan.confidence === 'high')) {
+      const executed = executeValidatedActions(localPlan.actions);
       return {
-        reply: `${err.message} Đã chuyển sang xử lý trên máy: ${fallback.reply}`,
-        mode: 'Trên máy',
-        executed
+        reply: clampStr(localPlan.reply, 360, executed > 0 ? 'Đã thực hiện.' : 'Chưa có thay đổi nào.'),
+        mode: isConnected ? `${shortLabel} · 0 tok` : 'Trên máy',
+        executed,
+        tokensUsed: 0
       };
     }
-  } else {
-    plan = parseOfflineCommand(text);
   }
 
-  const executed = executeValidatedActions(plan?.actions || []);
-  const reply = clampStr(plan?.reply, 300, executed > 0 ? 'Đã thực hiện.' : 'Chưa có thay đổi nào.');
-  return { reply, mode, executed };
+  // Cloud call via latest Gemini Interactions API (thinking_level: minimal, store: false)
+  try {
+    const { plan, tokensUsed, cached } = await callRemoteAi(cleanedPrompt, cfg);
+    const executed = executeValidatedActions(plan.actions);
+    let reply = clampStr(plan.reply, 400, executed > 0 ? 'Đã thực hiện.' : 'Chưa có thay đổi nào.');
+    if (executed === 0 && getState().aiPrivacyStrict && looksLikeReadOrEditExisting(cleanedPrompt)) {
+      reply += ' (Gợi ý: tắt "Bảo mật tối đa" trong Cài đặt nếu muốn AI đọc các thẻ đang có.)';
+    }
+    const mode = cfg.proxyUrl
+      ? (tokensUsed > 0 ? `Máy chủ AI · ${tokensUsed} tok` : 'Qua máy chủ AI')
+      : (cached ? `${shortLabel} · 0 tok` : (tokensUsed > 0 ? `${shortLabel} · ${tokensUsed} tok` : `${shortLabel} · Tiết kiệm`));
+    return { reply, mode, executed, tokensUsed };
+  } catch (err) {
+    const fallback = parseOfflineCommand(cleanedPrompt);
+    const executed = executeValidatedActions(fallback.actions);
+    return {
+      reply: `${err.message} Đã xử lý tạm trên máy: ${fallback.reply}`,
+      mode: 'Trên máy',
+      executed,
+      tokensUsed: 0
+    };
+  }
 }

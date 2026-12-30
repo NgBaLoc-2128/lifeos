@@ -40,6 +40,7 @@ import {
 } from './storage.js';
 import { WIDGET_META, createCardElement } from '../widgets/registry.js';
 import {
+  GEMINI_MODELS,
   clearAiConfig,
   getAiConfig,
   getAiModeLabel,
@@ -546,6 +547,44 @@ function openSettingsModal() {
     }
   });
 
+  const modelSelect = el('select', {
+    className: 'lo-input',
+    'aria-label': 'Mô hình Gemini',
+    onChange: () => {
+      try {
+        saveAiConfig({ model: modelSelect.value });
+        const label = getAiModeLabel();
+        if (aiModeNode) aiModeNode.textContent = label;
+        aiStatusNote.style.color = 'var(--lo-accent)';
+        aiStatusNote.textContent = `Đã đổi sang mô hình: ${modelSelect.options[modelSelect.selectedIndex]?.text || modelSelect.value}.`;
+      } catch (err) {
+        aiStatusNote.style.color = 'var(--lo-danger)';
+        aiStatusNote.textContent = err.message;
+      }
+    }
+  }, GEMINI_MODELS.map((m) =>
+    el('option', {
+      value: m.id,
+      text: m.label,
+      selected: aiCfg.model === m.id
+    })
+  ));
+
+  let currentSmartRouting = aiCfg.smartRouting !== false;
+  const smartRoutingToggle = el('button', {
+    type: 'button',
+    className: `lo-toggle${currentSmartRouting ? ' is-on' : ''}`,
+    role: 'switch',
+    'aria-checked': currentSmartRouting ? 'true' : 'false',
+    'aria-label': 'Tiết kiệm token thông minh cho Gemini con',
+    onClick: () => {
+      currentSmartRouting = !currentSmartRouting;
+      saveAiConfig({ smartRouting: currentSmartRouting });
+      smartRoutingToggle.classList.toggle('is-on', currentSmartRouting);
+      smartRoutingToggle.setAttribute('aria-checked', currentSmartRouting ? 'true' : 'false');
+    }
+  });
+
   const proxyInput = el('input', {
     type: 'url',
     className: 'lo-input',
@@ -657,6 +696,17 @@ function openSettingsModal() {
         ]),
         strictToggle
       ]),
+      el('div', { className: 'lo-field-stack' }, [
+        el('label', { className: 'lo-label', text: 'Mô hình Gemini' }),
+        modelSelect
+      ]),
+      el('div', { className: 'lo-field-row' }, [
+        el('div', null, [
+          el('div', { className: 'lo-label', text: 'Tiết kiệm token thông minh' }),
+          el('div', { className: 'lo-section-desc', text: 'Lệnh quen thuộc chạy ngay trên máy (0 token); câu phức tạp mới gọi Gemini ở mức suy luận tối giản (minimal).' })
+        ]),
+        smartRoutingToggle
+      ]),
       el('div', { className: 'lo-field-stack' }, [el('label', { className: 'lo-label', text: 'Địa chỉ máy chủ AI trung gian (Khuyến nghị — không lộ khóa)' }), proxyInput]),
       el('div', { className: 'lo-field-stack' }, [el('label', { className: 'lo-label', text: 'Hoặc mã API tạm thời (tự xóa khi đóng tab)' }), keyInput]),
       el('div', { className: 'lo-btn-row' }, [
@@ -666,7 +716,12 @@ function openSettingsModal() {
           text: 'Lưu cho phiên này',
           onClick: () => {
             try {
-              saveAiConfig({ proxyUrl: proxyInput.value, sessionKey: keyInput.value });
+              saveAiConfig({
+                proxyUrl: proxyInput.value,
+                sessionKey: keyInput.value,
+                model: modelSelect.value,
+                smartRouting: currentSmartRouting
+              });
               const label = getAiModeLabel();
               aiStatusNote.style.color = 'var(--lo-accent)';
               aiStatusNote.textContent = `Đã lưu cho tab hiện tại: ${label}.`;
@@ -999,7 +1054,7 @@ function buildAppShell() {
   aiInputEl = el('input', {
     type: 'text',
     className: 'lo-ai-input',
-    placeholder: 'Nhắn lệnh tiếng Việt cho Gemini con...',
+    placeholder: 'Nhắn lệnh cho Gemini con (sửa việc, dời lịch, tóm tắt, lập kế hoạch...)...',
     'aria-label': 'Ô nhập yêu cầu trợ lý'
   });
   aiSendBtn = el('button', {
