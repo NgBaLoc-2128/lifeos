@@ -344,7 +344,8 @@ function sanitizeCalendarEvents(rawEvents, defaults = {}) {
       gcalEventId,
       gcalNagEventId,
       gcalSyncedAt: Number.isFinite(syncedAtNum) && syncedAtNum > 0 ? syncedAtNum : null,
-      gcalNeedsStop: Boolean(it.gcalNeedsStop && done && (gcalEventId || gcalNagEventId))
+      gcalNeedsStop: Boolean(it.gcalNeedsStop && done && (gcalEventId || gcalNagEventId)),
+      updatedAt: clampNum(it.updatedAt, 0, 0, 9e15)
     });
   }
   events.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
@@ -493,6 +494,124 @@ export function sanitizeWorkspaceState(raw) {
     calendarEvents: sanitizeCalendarEvents(migratedEvents, { defaultRemindBeforeMin, defaultNagEveryMin }),
     pages: [singlePage]
   };
+}
+
+export function deriveAutoSyncSecret(ownerUid) {
+  if (typeof ownerUid !== 'string' || !ownerUid.trim()) return '';
+  return `lifeos-auto-e2ee-v1:${ownerUid.trim()}:fluid-transducer-p4flp`;
+}
+
+function mergeArrayItemsById(winnerItems, loserItems) {
+  const out = Array.isArray(winnerItems) ? winnerItems.map((it) => ({ ...it })) : [];
+  const seen = new Set(out.map((it) => it && it.id).filter(Boolean));
+  for (const it of Array.isArray(loserItems) ? loserItems : []) {
+    if (!it || typeof it !== 'object') continue;
+    if (it.id && seen.has(it.id)) continue;
+    if (it.id) seen.add(it.id);
+    out.push({ ...it });
+  }
+  return out;
+}
+
+export function mergeWorkspaceStates(localRaw, cloudRaw) {
+  const local = sanitizeWorkspaceState(localRaw);
+  const cloud = sanitizeWorkspaceState(cloudRaw);
+  const lPage = local.pages[0] || { id: 'pg_home', title: 'Trang hôm nay', icon: '◈', blocks: [] };
+  const cPage = cloud.pages[0] || { id: 'pg_home', title: 'Trang hôm nay', icon: '◈', blocks: [] };
+
+  // Keep non-default title/icon if only one side customized it (cloud wins ties)
+  const mergedTitle = (cPage.title && cPage.title !== 'Trang hôm nay')
+    ? cPage.title
+    : (lPage.title || cPage.title || 'Trang hôm nay');
+  const mergedIcon = (cPage.icon && cPage.icon !== '◈')
+    ? cPage.icon
+    : (lPage.icon || cPage.icon || '◈');
+
+  // Union blocks by id (newer updatedAt wins; cloud wins ties; union todo/links items)
+  const blockMap = new Map();
+  const orderIds = [];
+  const rememberId = (id) => {
+    if (!orderIds.includes(id)) orderIds.push(id);
+  };
+
+  for (const blk of cPage.blocks) {
+    blockMap.set(blk.id, { side: 'cloud', blk });
+    rememberId(blk.id);
+  }
+  for (const blk of lPage.blocks) {
+    if (!blockMap.has(blk.id)) {
+      blockMap.set(blk.id, { side: 'local', blk });
+      rememberId(blk.id);
+      continue;
+    }
+    const existing = blockMap.get(blk.id).blk;
+    const localTs = Number(blk.updatedAt) || 0;
+    const cloudTs = Number(existing.updatedAt) || 0;
+    const winner = localTs > cloudTs ? blk : existing;
+    const loser = localTs > cloudTs ? existing : blk;
+    let mergedData = winner.data;
+    if ((winner.type === 'todo' || winner.type === 'links') && winner.type === loser.type) {
+      mergedData = {
+        ...winner.data,
+        items: mergeArrayItemsById(winner.data?.items, loser.data?.items)
+      };
+    }
+    blockMap.set(blk.id, { side: 'merged', blk: { ...winner, data: mergedData } });
+  }
+
+  const mergedBlocks = orderIds.slice(0, 120).map((id) => blockMap.get(id).blk);
+
+  // Union calendarEvents by id (newer activity timestamp wins; cloud wins ties)
+  const evScore = (ev) => Math.max(
+    Number(ev?.updatedAt) || 0,
+    Number(ev?.completedAt) || 0,
+    Number(ev?.gcalSyncedAt) || 0
+  );
+  const evMap = new Map();
+  for (const ev of cloud.calendarEvents) {
+    evMap.set(ev.id, ev);
+  }
+  for (const ev of local.calendarEvents) {
+    if (!evMap.has(ev.id)) {
+      evMap.set(ev.id, ev);
+      continue;
+    }
+    const cEv = evMap.get(ev.id);
+    const localWins = evScore(ev) > evScore(cEv);
+    const winner = localWins ? { ...ev } : { ...cEv };
+    const loser = localWins ? cEv : ev;
+    // Preserve Google Calendar linkage when either side has it and winner isn't already stopped
+    if (!winner.done) {
+      if (!winner.gcalEventId && loser.gcalEventId) winner.gcalEventId = loser.gcalEventId;
+      if (!winner.gcalNagEventId && loser.gcalNagEventId) winner.gcalNagEventId = loser.gcalNagEventId;
+    } else if (winner.gcalNeedsStop) {
+      if (!winner.gcalEventId && loser.gcalEventId) winner.gcalEventId = loser.gcalEventId;
+      if (!winner.gcalNagEventId && loser.gcalNagEventId) winner.gcalNagEventId = loser.gcalNagEventId;
+    }
+    evMap.set(ev.id, winner);
+  }
+
+  const mergedOwnerName = (cloud.ownerName && cloud.ownerName !== DEFAULT_OWNER_NAME)
+    ? cloud.ownerName
+    : (local.ownerName || cloud.ownerName || DEFAULT_OWNER_NAME);
+
+  return sanitizeWorkspaceState({
+    ...cloud,
+    activePageId: cPage.id || lPage.id || 'pg_home',
+    ownerName: mergedOwnerName,
+    defaultRemindBeforeMin: cloud.defaultRemindBeforeMin ?? local.defaultRemindBeforeMin,
+    defaultNagEveryMin: cloud.defaultNagEveryMin ?? local.defaultNagEveryMin,
+    browserNotifications: Boolean(local.browserNotifications || cloud.browserNotifications),
+    calendarEvents: Array.from(evMap.values()),
+    pages: [
+      {
+        id: cPage.id || lPage.id || 'pg_home',
+        title: mergedTitle,
+        icon: mergedIcon,
+        blocks: mergedBlocks
+      }
+    ]
+  });
 }
 
 /* Web Crypto API — AES-GCM 256-bit + PBKDF2 SHA-256 (210,000 iterations) */

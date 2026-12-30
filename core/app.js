@@ -81,6 +81,7 @@ import {
   signInWithGoogle,
   signOutCloud,
   subscribeSync,
+  switchToAutoSync,
   syncNow,
   unlockAndEnableSync
 } from './cloud-sync.js';
@@ -595,19 +596,19 @@ function getSyncChipInfo(snap) {
   switch (snap?.status) {
     case 'synced':
       return {
-        label: 'Đã đồng bộ',
+        label: 'Tự đồng bộ',
         dotClass: 'is-synced',
         icon: 'cloudCheck',
         title: snap.lastSyncedAt
-          ? `Đã đồng bộ lúc ${formatSyncTime(snap.lastSyncedAt)} · Mã hóa trên thiết bị`
-          : 'Đồng bộ bảo mật đang bật'
+          ? `Tự động đồng bộ lúc ${formatSyncTime(snap.lastSyncedAt)} · laptop ↔ điện thoại`
+          : 'Tự động đồng bộ thời gian thực laptop ↔ điện thoại'
       };
     case 'syncing':
       return {
         label: 'Đang đồng bộ…',
         dotClass: 'is-syncing',
         icon: 'cloud',
-        title: 'Đang mã hóa và đồng bộ dữ liệu'
+        title: 'Đang mã hóa và tự động đồng bộ dữ liệu'
       };
     case 'locked':
       return {
@@ -628,7 +629,7 @@ function getSyncChipInfo(snap) {
         label: 'Ngoại tuyến',
         dotClass: 'is-offline',
         icon: 'cloud',
-        title: 'Mất kết nối mạng — dữ liệu vẫn an toàn trên máy'
+        title: 'Mất kết nối mạng — sẽ tự đồng bộ khi có mạng lại'
       };
     case 'unavailable':
       return {
@@ -642,7 +643,7 @@ function getSyncChipInfo(snap) {
         label: 'Đồng bộ',
         dotClass: '',
         icon: 'cloud',
-        title: 'Bật đồng bộ đa thiết bị (mã hóa đầu cuối)'
+        title: 'Đăng nhập Google 1 lần để tự động đồng bộ laptop & điện thoại'
       };
   }
 }
@@ -698,7 +699,7 @@ function openCloudSyncModal() {
     if (!snap.user) {
       const statusEl = el('div', {
         className: `lo-sync-status${snap.lastError ? ' is-error' : ''}`,
-        text: snap.lastError || 'Đăng nhập để bật đồng bộ thời gian thực giữa laptop và điện thoại.'
+        text: snap.lastError || 'Chỉ cần đăng nhập Google 1 lần trên laptop và 1 lần trên điện thoại — mọi ghi chú, việc cần làm và lịch sẽ tự động đồng bộ tức thì mà bạn không cần bấm gì thêm (mã hóa AES-256 trên thiết bị).'
       });
       const signInBtn = el('button', {
         type: 'button',
@@ -740,7 +741,7 @@ function openCloudSyncModal() {
         el('section', { className: 'lo-section' }, [
           el('div', {
             className: 'lo-security-note',
-            text: 'Bảo mật hai lớp (Zero-Knowledge): Mọi trang và thẻ đều được mã hóa ngay trên thiết bị bằng chuẩn AES-256 trước khi gửi đi. Chỉ người có tài khoản Google của bạn VÀ khóa đồng bộ riêng mới đọc được nội dung.'
+            text: 'Tự động đồng bộ & hợp nhất thông minh: Dữ liệu được mã hóa AES-256 ngay trên thiết bị trước khi gửi đi. Bạn không cần nhớ mật khẩu đồng bộ phụ hay bấm đồng bộ thủ công.'
           }),
           el('div', { className: 'lo-btn-row' }, btnRowChildren),
           statusEl,
@@ -751,117 +752,47 @@ function openCloudSyncModal() {
     }
 
     if (!snap.isUnlocked) {
-      const isNewVault = !snap.cloudVaultExists;
       const passInput = el('input', {
         type: 'password',
         className: 'lo-input',
-        placeholder: isNewVault
-          ? `Tạo khóa đồng bộ (tối thiểu ${snap.minPassLength} ký tự)`
-          : 'Nhập khóa đồng bộ riêng của bạn',
-        autocomplete: isNewVault ? 'new-password' : 'current-password'
+        placeholder: 'Nhập khóa đồng bộ riêng của bạn',
+        autocomplete: 'current-password'
       });
-      const confirmInput = isNewVault
-        ? el('input', {
-            type: 'password',
-            className: 'lo-input',
-            placeholder: 'Nhập lại khóa đồng bộ',
-            autocomplete: 'new-password'
-          })
-        : null;
+      const rememberChk = el('input', {
+        type: 'checkbox',
+        id: 'lo-sync-remember-chk',
+        checked: true
+      });
       const statusEl = el('div', {
         className: `lo-sync-status${snap.lastError ? ' is-error' : ''}`,
-        text: snap.lastError || (isNewVault
-          ? 'Hãy đặt một khóa đồng bộ dễ nhớ nhưng đủ mạnh. Trên thiết bị thứ hai, bạn chỉ cần nhập lại đúng khóa này.'
-          : 'Khóa chỉ giữ trong tab đang mở và tự xóa khi đóng trình duyệt hoặc đăng xuất.')
+        text: snap.lastError || 'Tài khoản này đang dùng khóa đồng bộ riêng (Zero-Knowledge). Nhập 1 lần để tự động đồng bộ trên thiết bị này.'
       });
-      const conflictHost = el('div');
-
-      const showConflictBox = (pass, localSum, cloudSum) => {
-        clearNode(conflictHost);
-        conflictHost.appendChild(
-          el('div', { className: 'lo-sync-conflict' }, [
-            el('div', { className: 'lo-label', text: 'Phát hiện khác biệt giữa hai bản' }),
-            el('div', { className: 'lo-sync-conflict-grid' }, [
-              el('div', { className: 'lo-sync-conflict-card' }, [
-                el('strong', { text: 'Trên máy này' }),
-                el('span', { text: `${localSum.cardCount} thẻ · ${localSum.eventCount || 0} lịch` })
-              ]),
-              el('div', { className: 'lo-sync-conflict-card' }, [
-                el('strong', { text: 'Trên đám mây' }),
-                el('span', { text: `${cloudSum.cardCount} thẻ · ${cloudSum.eventCount || 0} lịch` })
-              ])
-            ]),
-            el('div', { className: 'lo-btn-row' }, [
-              el('button', {
-                type: 'button',
-                className: 'lo-btn lo-btn-primary',
-                text: 'Tải bản đám mây về máy',
-                onClick: async () => {
-                  try {
-                    await unlockAndEnableSync(pass, 'pull');
-                    showToast('Đã tải bản đồng bộ về thiết bị này.');
-                  } catch (err) {
-                    statusEl.className = 'lo-sync-status is-error';
-                    statusEl.textContent = err.message;
-                  }
-                }
-              }),
-              el('button', {
-                type: 'button',
-                className: 'lo-btn lo-btn-soft',
-                text: 'Giữ bản trên máy & cập nhật lên',
-                onClick: async () => {
-                  try {
-                    await unlockAndEnableSync(pass, 'push');
-                    showToast('Đã mã hóa và cập nhật bản trên máy này lên đám mây.');
-                  } catch (err) {
-                    statusEl.className = 'lo-sync-status is-error';
-                    statusEl.textContent = err.message;
-                  }
-                }
-              })
-            ])
-          ])
-        );
-      };
 
       const submitBtn = el('button', {
         type: 'submit',
         className: 'lo-btn lo-btn-primary',
-        text: isNewVault ? 'Bật đồng bộ mã hóa' : 'Mở khóa & Đồng bộ'
+        text: 'Mở khóa & Tự động đồng bộ'
       });
 
       const form = el('form', {
         style: { display: 'flex', flexDirection: 'column', gap: '10px' },
         onSubmit: async (e) => {
           e.preventDefault();
-          clearNode(conflictHost);
           const p = passInput.value;
           if (p.length < snap.minPassLength) {
             statusEl.className = 'lo-sync-status is-error';
             statusEl.textContent = `Khóa đồng bộ cần tối thiểu ${snap.minPassLength} ký tự.`;
             return;
           }
-          if (confirmInput && p !== confirmInput.value) {
-            statusEl.className = 'lo-sync-status is-error';
-            statusEl.textContent = 'Hai ô khóa đồng bộ chưa khớp.';
-            return;
-          }
           submitBtn.disabled = true;
           statusEl.className = 'lo-sync-status';
-          statusEl.textContent = isNewVault ? 'Đang mã hóa AES-256 và khởi tạo đồng bộ...' : 'Đang xác minh khóa và giải mã trên máy...';
+          statusEl.textContent = 'Đang xác minh khóa và tự động hợp nhất dữ liệu...';
           try {
-            const res = await unlockAndEnableSync(p, 'auto');
-            if (res?.status === 'conflict') {
-              statusEl.className = 'lo-sync-status';
-              statusEl.textContent = 'Chọn phiên bản bạn muốn giữ lại để tiếp tục đồng bộ.';
-              showConflictBox(p, res.localSummary, res.cloudSummary);
-            } else if (res?.status === 'created') {
-              showToast('Đã bật đồng bộ mã hóa AES-256.');
-            } else if (res?.status === 'pulled') {
-              showToast('Đã mở khóa và đồng bộ dữ liệu về máy này.');
-            } else if (res?.status === 'pushed') {
-              showToast('Đã mở khóa và cập nhật dữ liệu lên đám mây.');
+            const res = await unlockAndEnableSync(p, 'merge', rememberChk.checked);
+            if (res?.status === 'merged') {
+              showToast('Đã mở khóa và tự động hợp nhất dữ liệu giữa các thiết bị.');
+            } else {
+              showToast('Đã mở khóa và bật tự động đồng bộ.');
             }
           } catch (err) {
             statusEl.className = 'lo-sync-status is-error';
@@ -872,67 +803,70 @@ function openCloudSyncModal() {
         }
       }, [
         el('div', { className: 'lo-field-stack' }, [
-          el('label', { className: 'lo-label', text: isNewVault ? 'Tạo khóa đồng bộ riêng' : 'Nhập khóa đồng bộ riêng' }),
+          el('label', { className: 'lo-label', text: 'Khóa đồng bộ riêng' }),
           passInput
         ]),
-        confirmInput
-          ? el('div', { className: 'lo-field-stack' }, [
-              el('label', { className: 'lo-label', text: 'Nhập lại khóa đồng bộ' }),
-              confirmInput
-            ])
-          : null,
+        el('label', { className: 'lo-tl-sync-row', for: 'lo-sync-remember-chk' }, [
+          rememberChk,
+          el('span', { text: 'Tự động mở khóa trên thiết bị này (không cần nhập lại mỗi lần mở)' })
+        ]),
         el('div', { className: 'lo-btn-row' }, [submitBtn])
       ]);
 
-      bodyHost.appendChild(buildAccountCard(snap, isNewVault ? 'Chưa bật đồng bộ đám mây' : 'Đang khóa — cần nhập khóa đồng bộ'));
+      bodyHost.appendChild(buildAccountCard(snap, 'Đang bảo vệ bằng khóa riêng (Zero-Knowledge)'));
       bodyHost.appendChild(
         el('section', { className: 'lo-section' }, [
-          el('div', {
-            className: 'lo-security-note',
-            text: isNewVault
-              ? 'Lưu ý quan trọng: Khóa đồng bộ không bao giờ rời khỏi thiết bị của bạn. Nếu quên khóa, bản mã hóa trên đám mây sẽ không thể khôi phục (dữ liệu đang có trên máy vẫn an toàn).'
-              : 'Đã tìm thấy bản sao mã hóa của tài khoản này. Nhập đúng khóa đồng bộ để tự động cập nhật trên mọi thiết bị.'
-          }),
           form,
-          statusEl,
-          conflictHost
+          statusEl
         ])
       );
       return;
     }
 
-    // State 4: Signed in & unlocked
+    // Signed in & actively auto-syncing!
     const liveStatusText =
       snap.status === 'syncing'
-        ? 'Đang mã hóa và đồng bộ...'
+        ? 'Đang mã hóa và tự động đồng bộ...'
         : snap.status === 'offline'
-          ? 'Đang ngoại tuyến — sẽ tự đồng bộ khi có mạng'
+          ? 'Đang ngoại tuyến — mọi thay đổi sẽ tự động gửi khi có mạng lại'
           : snap.status === 'error'
             ? (snap.lastError || 'Có lỗi khi đồng bộ')
             : snap.lastSyncedAt
-              ? `Đã đồng bộ lúc ${formatSyncTime(snap.lastSyncedAt)} · Mã hóa AES-256 trên thiết bị`
-              : 'Đang bật đồng bộ tự động · Mã hóa AES-256';
+              ? `Đang tự động đồng bộ giữa laptop & điện thoại · Cập nhật lúc ${formatSyncTime(snap.lastSyncedAt)}`
+              : 'Đang tự động đồng bộ giữa laptop & điện thoại';
+
+    const modeDesc = snap.syncMode === 'custom'
+      ? 'Đang bảo vệ thêm bằng khóa đồng bộ riêng (Zero-Knowledge)'
+      : 'Tự động mã hóa AES-256 theo tài khoản Google';
 
     const actionStatus = el('div', {
       className: `lo-sync-status${snap.status === 'error' ? ' is-error' : (snap.status === 'synced' ? ' is-ok' : '')}`,
       text: liveStatusText
     });
 
-    const changeWrap = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' }, hidden: true });
+    const advancedWrap = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' }, hidden: true });
     const oldPassInp = el('input', { type: 'password', className: 'lo-input', placeholder: 'Khóa hiện tại', autocomplete: 'current-password' });
-    const newPassInp = el('input', { type: 'password', className: 'lo-input', placeholder: `Khóa mới (tối thiểu ${snap.minPassLength} ký tự)`, autocomplete: 'new-password' });
+    const newPassInp = el('input', { type: 'password', className: 'lo-input', placeholder: `Khóa riêng mới (tối thiểu ${snap.minPassLength} ký tự)`, autocomplete: 'new-password' });
     const newPassConfirmInp = el('input', { type: 'password', className: 'lo-input', placeholder: 'Nhập lại khóa mới', autocomplete: 'new-password' });
+    const rememberNewChk = el('input', { type: 'checkbox', id: 'lo-sync-remember-new', checked: true });
     const changeStatus = el('div', { className: 'lo-sync-status' });
 
-    changeWrap.appendChild(oldPassInp);
+    const changeWrap = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' }, hidden: true });
+    if (snap.syncMode === 'custom') changeWrap.appendChild(oldPassInp);
     changeWrap.appendChild(newPassInp);
     changeWrap.appendChild(newPassConfirmInp);
+    changeWrap.appendChild(
+      el('label', { className: 'lo-tl-sync-row', for: 'lo-sync-remember-new' }, [
+        rememberNewChk,
+        el('span', { text: 'Nhớ khóa trên thiết bị này để tự động đồng bộ' })
+      ])
+    );
     changeWrap.appendChild(
       el('div', { className: 'lo-btn-row' }, [
         el('button', {
           type: 'button',
           className: 'lo-btn lo-btn-primary',
-          text: 'Lưu khóa mới',
+          text: snap.syncMode === 'custom' ? 'Lưu khóa mới' : 'Bật khóa riêng (Zero-Knowledge)',
           onClick: async () => {
             if (newPassInp.value.length < snap.minPassLength) {
               changeStatus.className = 'lo-sync-status is-error';
@@ -945,12 +879,12 @@ function openCloudSyncModal() {
               return;
             }
             try {
-              await changeSyncPassphrase(oldPassInp.value, newPassInp.value);
+              await changeSyncPassphrase(oldPassInp.value, newPassInp.value, rememberNewChk.checked);
               oldPassInp.value = '';
               newPassInp.value = '';
               newPassConfirmInp.value = '';
               changeStatus.className = 'lo-sync-status is-ok';
-              changeStatus.textContent = 'Đã đổi khóa và mã hóa lại bản sao đám mây. Hãy nhập khóa mới trên thiết bị khác.';
+              changeStatus.textContent = 'Đã cập nhật khóa riêng thành công.';
             } catch (err) {
               changeStatus.className = 'lo-sync-status is-error';
               changeStatus.textContent = err.message;
@@ -999,20 +933,68 @@ function openCloudSyncModal() {
       })
     );
 
-    bodyHost.appendChild(buildAccountCard(snap, 'Đang bảo vệ bằng khóa riêng (AES-256)'));
+    const advButtons = [
+      el('button', {
+        type: 'button',
+        className: 'lo-btn lo-btn-soft',
+        text: snap.syncMode === 'custom' ? 'Đổi khóa riêng' : 'Thêm khóa riêng (Zero-Knowledge)',
+        onClick: () => {
+          changeWrap.hidden = !changeWrap.hidden;
+        }
+      }),
+      snap.syncMode === 'custom'
+        ? el('button', {
+            type: 'button',
+            className: 'lo-btn lo-btn-soft',
+            text: 'Chuyển về tự động hoàn toàn',
+            onClick: async () => {
+              try {
+                await switchToAutoSync();
+                showToast('Đã chuyển về đồng bộ tự động theo tài khoản Google.');
+              } catch (err) {
+                actionStatus.className = 'lo-sync-status is-error';
+                actionStatus.textContent = err.message;
+              }
+            }
+          })
+        : null,
+      snap.syncMode === 'custom'
+        ? el('button', {
+            type: 'button',
+            className: 'lo-btn lo-btn-soft',
+            text: 'Khóa tạm trên máy này',
+            onClick: () => {
+              lockCloudSession();
+              showToast('Đã khóa phiên đồng bộ trên thiết bị này.');
+            }
+          })
+        : null
+    ];
+
+    advancedWrap.appendChild(el('div', { className: 'lo-btn-row' }, advButtons));
+    advancedWrap.appendChild(changeWrap);
+    advancedWrap.appendChild(
+      el('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', paddingTop: '6px', borderTop: '1px solid var(--lo-border)' } }, [
+        el('div', { className: 'lo-section-desc', text: 'Xóa bản mã hóa trên đám mây nếu bạn muốn ngưng đồng bộ. Dữ liệu đang lưu trên máy này sẽ không bị xóa.' }),
+        el('div', { className: 'lo-btn-row' }, [deleteInitBtn, deleteConfirmRow])
+      ])
+    );
+
+    bodyHost.appendChild(buildAccountCard(snap, modeDesc));
     bodyHost.appendChild(
       el('section', { className: 'lo-section' }, [
+        el('div', { className: 'lo-security-note', text: 'Tự động cập nhật khi bạn sửa hoặc mở lại trang trên laptop và điện thoại. Mọi thay đổi được hợp nhất thông minh nên không bị mất dữ liệu khi sửa ngoại tuyến.' }),
         actionStatus,
         el('div', { className: 'lo-btn-row' }, [
           el('button', {
             type: 'button',
             className: 'lo-btn lo-btn-primary',
-            text: 'Đồng bộ ngay',
+            text: 'Kiểm tra ngay',
             onClick: async () => {
               try {
                 const res = await syncNow();
                 if (res?.action === 'pulled') showToast('Đã tải bản mới nhất từ thiết bị khác.');
-                else showToast('Đã đồng bộ lên đám mây.');
+                else showToast('Mọi dữ liệu đã được đồng bộ mới nhất.');
               } catch (err) {
                 actionStatus.className = 'lo-sync-status is-error';
                 actionStatus.textContent = err.message;
@@ -1022,29 +1004,13 @@ function openCloudSyncModal() {
           el('button', {
             type: 'button',
             className: 'lo-btn lo-btn-soft',
-            text: 'Khóa phiên đồng bộ',
+            text: 'Tùy chọn nâng cao',
             onClick: () => {
-              lockCloudSession();
-              showToast('Đã khóa phiên đồng bộ trên tab này.');
-            }
-          }),
-          el('button', {
-            type: 'button',
-            className: 'lo-btn lo-btn-soft',
-            text: 'Đổi khóa đồng bộ',
-            onClick: () => {
-              changeWrap.hidden = !changeWrap.hidden;
+              advancedWrap.hidden = !advancedWrap.hidden;
             }
           })
         ]),
-        changeWrap
-      ])
-    );
-    bodyHost.appendChild(
-      el('section', { className: 'lo-section' }, [
-        el('div', { className: 'lo-section-title', text: 'Quản lý bản sao đám mây' }),
-        el('div', { className: 'lo-section-desc', text: 'Xóa bản mã hóa trên đám mây nếu bạn muốn ngưng đồng bộ. Dữ liệu đang lưu trên máy này sẽ không bị xóa.' }),
-        el('div', { className: 'lo-btn-row' }, [deleteInitBtn, deleteConfirmRow])
+        advancedWrap
       ])
     );
   };
@@ -1052,11 +1018,11 @@ function openCloudSyncModal() {
   openModalShell('Đồng bộ đa thiết bị', bodyHost);
 
   const initialSnap = getSyncSnapshot();
-  lastRenderKey = `${initialSnap.status}|${initialSnap.user?.uid || ''}|${initialSnap.isUnlocked}|${initialSnap.cloudVaultExists}|${initialSnap.needsStandaloneBrowser}`;
+  lastRenderKey = `${initialSnap.status}|${initialSnap.syncMode}|${initialSnap.user?.uid || ''}|${initialSnap.isUnlocked}|${initialSnap.cloudVaultExists}|${initialSnap.needsStandaloneBrowser}`;
   renderModalBody(initialSnap);
 
   syncModalCleanup = subscribeSync((nextSnap) => {
-    const nextKey = `${nextSnap.status}|${nextSnap.user?.uid || ''}|${nextSnap.isUnlocked}|${nextSnap.cloudVaultExists}|${nextSnap.needsStandaloneBrowser}`;
+    const nextKey = `${nextSnap.status}|${nextSnap.syncMode}|${nextSnap.user?.uid || ''}|${nextSnap.isUnlocked}|${nextSnap.cloudVaultExists}|${nextSnap.needsStandaloneBrowser}`;
     if (nextKey !== lastRenderKey) {
       lastRenderKey = nextKey;
       renderModalBody(nextSnap);
@@ -2491,8 +2457,8 @@ function render(st, meta = { render: true }) {
     if (snap.configAvailable && snap.status === 'signed-out') {
       localSavePromptShown = true;
       showToast(
-        'Dữ liệu đang lưu trên máy này. Bật Đồng bộ để dùng chung laptop & điện thoại.',
-        'Bật đồng bộ',
+        'Dữ liệu đang lưu trên máy này. Bật tự động đồng bộ laptop & điện thoại chỉ với 1 chạm.',
+        'Bật ngay',
         openCloudSyncModal,
         6500
       );
@@ -2558,8 +2524,25 @@ function startClock() {
 
 function registerServiceWorker() {
   if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloadingForSw = false;
+    let lastCheckAt = Date.now();
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloadingForSw) return;
+      reloadingForSw = true;
+      window.location.reload();
+    });
+
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState !== 'visible') return;
+          if (Date.now() - lastCheckAt < 5 * 60_000) return;
+          lastCheckAt = Date.now();
+          reg.update().catch(() => {});
+        });
+      }).catch(() => {});
     });
   }
 }
