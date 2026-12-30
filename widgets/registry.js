@@ -18,14 +18,12 @@ import {
 } from '../core/storage.js';
 import { renderNoteWidget } from './note.js';
 import { renderTodoWidget } from './todo.js';
-import { renderScheduleWidget } from './schedule.js';
 import { renderCounterWidget } from './counter.js';
 import { renderLinksWidget } from './links.js';
 
 export const WIDGET_META = [
   { type: 'note', glyph: '§', name: 'Sổ ghi chú', desc: 'Viết nháp, lưu ý tưởng hoặc kiến thức nhanh' },
   { type: 'todo', glyph: '○', name: 'Danh sách việc', desc: 'Các việc cần làm, bấm đánh dấu khi hoàn thành' },
-  { type: 'schedule', glyph: '◷', name: 'Thời gian biểu', desc: 'Lịch học, lịch hẹn sắp xếp theo khung giờ' },
   { type: 'counter', glyph: '№', name: 'Theo dõi mục tiêu', desc: 'Đếm tiến độ hằng ngày (trang sách, buổi tập, ly nước...)' },
   { type: 'links', glyph: '⌁', name: 'Trang web hay dùng', desc: 'Lưu các đường dẫn thường mở để bấm vào nhanh' }
 ];
@@ -33,7 +31,6 @@ export const WIDGET_META = [
 const RENDERERS = {
   note: renderNoteWidget,
   todo: renderTodoWidget,
-  schedule: renderScheduleWidget,
   counter: renderCounterWidget,
   links: renderLinksWidget
 };

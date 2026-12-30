@@ -8,7 +8,8 @@ const ALLOWED_ROOT_FILES = new Set([
   'index.html',
   'manifest.json',
   'sw.js',
-  'firebase-applet-config.json'
+  'firebase-applet-config.json',
+  'google-calendar-config.json'
 ]);
 const ALLOWED_PREFIXES = ['assets/', 'core/', 'widgets/', 'ai/', 'vendor/'];
 const DENIED_PATHS = new Set(['core/firebase-vendor-entry.js']);
@@ -82,6 +83,37 @@ const server = createServer(async (req, res) => {
     applySecurityHeaders(res);
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Method Not Allowed');
+    return;
+  }
+
+  const reqUrlPath = (() => {
+    try {
+      return new URL(req.url || '/', 'http://localhost').pathname;
+    } catch {
+      return '';
+    }
+  })();
+
+  if (reqUrlPath === '/google-calendar-config.json') {
+    let clientId = String(process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+    if (clientId.startsWith('YOUR_CLIENT_ID')) clientId = '';
+    if (!clientId) {
+      try {
+        const rawCfg = await readFile(path.resolve(ROOT_DIR, 'google-calendar-config.json'), 'utf8');
+        const parsed = JSON.parse(rawCfg);
+        if (parsed && typeof parsed.clientId === 'string' && !parsed.clientId.startsWith('YOUR_CLIENT_ID')) {
+          clientId = parsed.clientId.trim();
+        }
+      } catch {}
+    }
+    const body = Buffer.from(JSON.stringify({ clientId, projectId: 'fluid-transducer-p4flp' }), 'utf8');
+    applySecurityHeaders(res, '.json');
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': body.length
+    });
+    if (method === 'HEAD') res.end();
+    else res.end(body);
     return;
   }
 

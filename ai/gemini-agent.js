@@ -10,9 +10,11 @@
  * - Non-secret preferences (model, smartRouting) live in localStorage under lifeos.* prefix.
  */
 import {
+  clampInt,
   clampNum,
   clampStr,
   extractDomain,
+  getLocalDateKey,
   sanitizeHttpsUrl,
   sanitizeTime,
   sanitizeUrl,
@@ -20,22 +22,23 @@ import {
 } from '../core/security.js';
 import {
   addBlock,
-  addPage,
+  addCalendarEvent,
   getActiveBlocks,
   getActiveFilter,
   getActivePage,
   getState,
   redo,
   removeBlock,
-  removePage,
-  selectPage,
+  removeCalendarEvent,
   setActiveFilter,
   setBlockPriority,
   setBlockSpan,
   setLayoutMode,
   setTheme,
+  toggleCalendarEventDone,
   undo,
   updateBlock,
+  updateCalendarEvent,
   updatePageMeta
 } from '../core/storage.js';
 
@@ -88,11 +91,11 @@ const LEGACY_MODELS = new Set([
 ]);
 
 const VALID_OPS = [
-  'create_page', 'select_page', 'rename_page', 'delete_page',
+  'rename_page',
   'create_block', 'rename_block', 'resize_block', 'set_priority', 'delete_block', 'set_icon',
   'update_note',
   'add_todo', 'toggle_todo', 'edit_todo', 'delete_todo', 'clear_done',
-  'add_schedule', 'update_schedule', 'delete_schedule',
+  'add_schedule', 'update_schedule', 'toggle_schedule', 'delete_schedule',
   'adjust_counter', 'set_counter',
   'add_link', 'delete_link',
   'set_theme', 'set_layout', 'set_filter',
@@ -100,14 +103,14 @@ const VALID_OPS = [
 ];
 
 const NON_CACHEABLE_OPS = new Set([
-  'undo', 'redo', 'delete_block', 'delete_page',
+  'undo', 'redo', 'delete_block',
   'delete_todo', 'delete_schedule', 'delete_link', 'clear_done'
 ]);
 
 const COMPACT_SYSTEM_PROMPT =
-  'Bạn là Gemini con của LifeOS. Trả lời tiếng Việt ngắn gọn ở "r", thao tác ở "a" (rỗng nếu chỉ hỏi/tóm tắt). ' +
-  'Dùng id có sẵn trong Ctx.b khi sửa/xóa; lập kế hoạch thì tách việc/lịch cụ thể vào "it" (todo: chuỗi; schedule: "HH:MM|Tên@Nơi"; links: "Tên|https://..."). ' +
-  'set_theme: sand-moss|warm-wood; resize_block: t=sm|md|lg; set_priority: t=none|low|medium|high; update_note: m="replace" hoặc bỏ trống để nối thêm; toggle_todo: d=true|false.';
+  'Bạn là Gemini con của LifeOS (1 trang duy nhất, Thời gian biểu tích hợp trong Lịch). Trả lời tiếng Việt ngắn gọn ở "r", thao tác ở "a" (rỗng nếu chỉ hỏi/tóm tắt). ' +
+  'Dùng id có sẵn trong Ctx.b khi sửa thẻ hoặc Ctx.ev khi sửa/xong/xóa lịch. add_schedule nhận tm="HH:MM", t="Tên", pl="Nơi", dt="YYYY-MM-DD" (mặc định hôm nay), rmin=phút báo trước. ' +
+  'set_theme: sand-moss|warm-wood; resize_block: t=sm|md|lg; set_priority: t=none|low|medium|high; update_note: m="replace" hoặc bỏ trống để nối thêm; toggle_todo/toggle_schedule: d=true|false.';
 
 const COMPACT_PLAN_SCHEMA = {
   type: 'object',
@@ -120,10 +123,12 @@ const COMPACT_PLAN_SCHEMA = {
         properties: {
           op: { type: 'string', enum: VALID_OPS },
           id: { type: ['string', 'null'] },
-          bt: { type: ['string', 'null'], enum: ['note', 'todo', 'schedule', 'counter', 'links', null] },
+          bt: { type: ['string', 'null'], enum: ['note', 'todo', 'counter', 'links', null] },
           t: { type: ['string', 'null'] },
           m: { type: ['string', 'null'] },
           tm: { type: ['string', 'null'] },
+          dt: { type: ['string', 'null'] },
+          rmin: { type: ['number', 'null'] },
           pl: { type: ['string', 'null'] },
           u: { type: ['string', 'null'] },
           n: { type: ['number', 'null'] },
@@ -348,31 +353,45 @@ function parseLinkLine(raw) {
   return { id: uid('lk'), label: extractDomain(safeHref), url: safeHref };
 }
 
+function extractLeadMinutesFromText(raw) {
+  const m = String(raw || '').match(/(?:nhắc|nhac|báo|bao)\s+(?:trước|truoc)\s+(\d+)\s*(phút|phut|p|giờ|gio|g|h|ngày|ngay)\b/i);
+  if (!m) return null;
+  const val = Number(m[1]);
+  if (!Number.isFinite(val) || val < 0) return null;
+  const unit = norm(m[2]);
+  if (unit === 'ngay') return clampInt(val * 1440, 30, 0, 40320);
+  if (unit === 'gio' || unit === 'g' || unit === 'h') return clampInt(val * 60, 30, 0, 40320);
+  return clampInt(val, 30, 0, 40320);
+}
+
 function buildWorkspaceSummary(kind = 'all') {
-  const blocks = getActiveBlocks();
-  const page = getActivePage();
+  const st = getState();
+  const blocks = getActiveBlocks(st);
+  const page = getActivePage(st);
+  const todayKey = getLocalDateKey(new Date());
+  const allEvents = Array.isArray(st?.calendarEvents) ? st.calendarEvents : [];
+  const todayEvents = allEvents
+    .filter((ev) => ev.date === todayKey)
+    .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+  const pendingToday = todayEvents.filter((ev) => !ev.done);
+  const pendingAll = allEvents.filter((ev) => !ev.done);
+
   const now = new Date();
   const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const nextSched = pendingToday.find((it) => String(it.time || '') >= nowHHMM) || pendingToday[0] || null;
 
-  if (blocks.length === 0) {
-    return `Trang "${page?.title || 'này'}" hiện đang trống, chưa có thẻ nào.`;
+  if (blocks.length === 0 && allEvents.length === 0) {
+    return `Trang "${page?.title || 'Trang hôm nay'}" hiện đang trống, chưa có thẻ hay lịch nào.`;
   }
 
   const todoBlocks = blocks.filter((b) => b.type === 'todo');
   const allTodos = todoBlocks.flatMap((b) => Array.isArray(b.data?.items) ? b.data.items : []);
   const pendingTodos = allTodos.filter((it) => !it.done);
 
-  const schedBlocks = blocks.filter((b) => b.type === 'schedule');
-  const allScheds = schedBlocks
-    .flatMap((b) => Array.isArray(b.data?.items) ? b.data.items : [])
-    .filter((it) => it && it.title)
-    .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
-  const nextSched = allScheds.find((it) => String(it.time || '') >= nowHHMM) || null;
-
   const counters = blocks.filter((b) => b.type === 'counter' && b.data);
 
   if (kind === 'todo') {
-    if (allTodos.length === 0) return 'Chưa có việc nào trong trang này.';
+    if (allTodos.length === 0) return 'Chưa có việc nào trong thẻ Danh sách việc.';
     if (pendingTodos.length === 0) return `Bạn đã hoàn thành toàn bộ ${allTodos.length} việc.`;
     const preview = pendingTodos.slice(0, 4).map((it) => it.text).join(', ');
     const more = pendingTodos.length > 4 ? ` (+${pendingTodos.length - 4})` : '';
@@ -380,15 +399,18 @@ function buildWorkspaceSummary(kind = 'all') {
   }
 
   if (kind === 'schedule') {
-    if (allScheds.length === 0) return 'Trang này chưa có lịch nào.';
-    if (nextSched) {
-      return `Lịch tiếp theo: ${nextSched.time} · ${nextSched.title}${nextSched.place ? ` (${nextSched.place})` : ''} (tổng ${allScheds.length} lịch).`;
+    if (allEvents.length === 0) return 'Lịch & Thời gian biểu hiện chưa có mục nào.';
+    if (pendingToday.length === 0 && todayEvents.length > 0) {
+      return `Bạn đã hoàn thành toàn bộ ${todayEvents.length} lịch hôm nay.`;
     }
-    return `Hôm nay có ${allScheds.length} lịch và các khung giờ đều đã qua.`;
+    if (nextSched) {
+      return `Lịch tiếp theo hôm nay: ${nextSched.time} · ${nextSched.title}${nextSched.place ? ` (${nextSched.place})` : ''} (còn ${pendingAll.length} việc chưa xong trong Lịch).`;
+    }
+    return `Hiện có ${pendingAll.length} việc chưa xong trong Lịch & Thời gian biểu.`;
   }
 
   if (kind === 'counter') {
-    if (counters.length === 0) return 'Trang này chưa có thẻ Theo dõi mục tiêu nào.';
+    if (counters.length === 0) return 'Chưa có thẻ Theo dõi mục tiêu nào.';
     const parts = counters.slice(0, 4).map((c) => {
       const { value = 0, target = 0, unit = '' } = c.data;
       const u = unit ? ` ${unit}` : '';
@@ -398,19 +420,19 @@ function buildWorkspaceSummary(kind = 'all') {
   }
 
   const segs = [];
-  segs.push(`${blocks.length} thẻ`);
+  if (blocks.length > 0) segs.push(`${blocks.length} thẻ`);
   if (allTodos.length > 0) {
     segs.push(pendingTodos.length === 0 ? `xong hết ${allTodos.length} việc` : `còn ${pendingTodos.length}/${allTodos.length} việc`);
   }
-  if (allScheds.length > 0) {
-    segs.push(nextSched ? `lịch tiếp ${nextSched.time} (${nextSched.title})` : `${allScheds.length} lịch đã qua`);
+  if (allEvents.length > 0) {
+    segs.push(nextSched ? `lịch tiếp ${nextSched.time} (${nextSched.title})` : `${pendingAll.length} lịch chưa xong`);
   }
   if (counters.length > 0) {
     const c = counters[0];
     const u = c.data.unit ? ` ${c.data.unit}` : '';
     segs.push(`${c.title} ${c.data.target > 0 ? `${c.data.value}/${c.data.target}${u}` : `${c.data.value}${u}`}`);
   }
-  return `Tóm tắt "${page?.title || 'Hôm nay'}": ${segs.join(' · ')}.`;
+  return `Tóm tắt "${page?.title || 'Trang hôm nay'}": ${segs.join(' · ')}.`;
 }
 
 function parseSingleOfflineClause(rawText) {
@@ -481,43 +503,12 @@ function parseSingleOfflineClause(rawText) {
     };
   }
 
-  const delPageMatch = text.match(/^(?:xóa|xoa|gỡ|go)\s+(?:trang|không gian|khong gian)\s+(.+)$/i);
-  if (delPageMatch) {
-    const target = findPageByHint(st.pages, delPageMatch[1].trim());
-    if (!target) return { reply: `Chưa tìm thấy trang "${delPageMatch[1].trim()}".`, actions: [], confidence: 'high' };
-    if (st.pages.length <= 1) return { reply: 'Cần giữ lại ít nhất 1 trang.', actions: [], confidence: 'high' };
-    return { reply: `Đã xóa trang "${target.title}".`, actions: [{ type: 'delete_page', id: target.id }], confidence: 'high' };
-  }
-
-  const createPageMatch = text.match(/^(?:tạo|tao|thêm|them|mở|mo)\s+(?:trang|không gian|khong gian)\s+(?:mới\s+|moi\s+)?:?\s*(.+)$/i);
-  if (createPageMatch) {
-    const title = createPageMatch[1].trim();
-    const existing = st.pages.find((p) => norm(p.title) === norm(title));
-    if (existing) {
-      return {
-        reply: `Đã chuyển sang trang "${existing.title}".`,
-        actions: [{ type: 'select_page', id: existing.id }],
-        confidence: 'high'
-      };
-    }
+  if (/^(?:tạo|tao|thêm|them|xóa|xoa|gỡ|go|chuyển|chuyen|qua|sang|mở|mo)\s+(?:trang|không gian|khong gian)\s+/i.test(text)) {
     return {
-      reply: `Đã tạo trang mới "${title}".`,
-      actions: [{ type: 'create_page', t: title, pl: '◇' }],
+      reply: 'LifeOS đang dùng cố định 1 trang duy nhất ("Trang của tôi"). Bạn có thể đổi tên trang hoặc tạo thẻ ngay trên trang này.',
+      actions: [],
       confidence: 'high'
     };
-  }
-
-  const switchPageMatch = text.match(/^(?:chuyển|chuyen|qua|về|ve|sang|mở|mo)\s+(?:trang|không gian|khong gian)\s+(.+)$/i);
-  if (switchPageMatch) {
-    const target = findPageByHint(st.pages, switchPageMatch[1].trim());
-    if (target) {
-      return {
-        reply: `Đã chuyển sang trang "${target.title}".`,
-        actions: [{ type: 'select_page', id: target.id }],
-        confidence: 'high'
-      };
-    }
-    return { reply: `Chưa tìm thấy trang "${switchPageMatch[1].trim()}".`, actions: [], confidence: 'high' };
   }
 
   // Theme switch (Day / Night)
@@ -606,24 +597,23 @@ function parseSingleOfflineClause(rawText) {
     return { reply: `Không tìm thấy việc "${oldHint}" để sửa.`, actions: [], confidence: 'high' };
   }
 
-  // Reschedule / change time of schedule item
+  // Reschedule / change time of integrated calendarEvent
   const rescheduleMatch = text.match(/^(?:dời|doi|đổi giờ|doi gio|chuyển giờ|chuyen gio|sửa lịch|sua lich)\s+(?:lịch\s+|lich\s+)?(.+?)\s+(?:sang|thành|thanh|lúc|luc|về|ve)\s+(.+)$/i);
   if (rescheduleMatch) {
     const hint = rescheduleMatch[1].trim();
     const targetTimeInfo = extractTimeFromText(rescheduleMatch[2]);
     const oldTimeInfo = extractTimeFromText(hint);
     if (targetTimeInfo) {
-      for (const blk of blocks.filter((b) => b.type === 'schedule')) {
-        const item = oldTimeInfo
-          ? blk.data.items.find((it) => it.time === oldTimeInfo.time)
-          : findItemByHint(blk.data.items, hint, (it) => it.title);
-        if (item) {
-          return {
-            reply: `Đã dời "${item.title}" sang ${targetTimeInfo.time}.`,
-            actions: [{ type: 'update_schedule', id: blk.id, m: item.id, tm: targetTimeInfo.time }],
-            confidence: 'high'
-          };
-        }
+      const events = Array.isArray(st.calendarEvents) ? st.calendarEvents : [];
+      const item = oldTimeInfo
+        ? events.find((it) => it.time === oldTimeInfo.time && !it.done) || events.find((it) => it.time === oldTimeInfo.time)
+        : findItemByHint(events, hint, (it) => it.title);
+      if (item) {
+        return {
+          reply: `Đã dời "${item.title}" sang ${targetTimeInfo.time}.`,
+          actions: [{ type: 'update_schedule', id: item.id, tm: targetTimeInfo.time }],
+          confidence: 'high'
+        };
       }
       return { reply: `Chưa tìm thấy lịch "${hint}" để dời giờ.`, actions: [], confidence: 'high' };
     }
@@ -655,7 +645,7 @@ function parseSingleOfflineClause(rawText) {
     }
   }
 
-  // Delete specific todo / schedule / link item (before generic delete_block)
+  // Delete specific todo / calendarEvent / link item (before generic delete_block)
   const delItemMatch = text.match(/^(?:xóa|xoa|gỡ|go|bỏ|bo)\s+(việc|viec|mục|muc|lịch|lich|link|liên kết|lien ket|trang web)\s+(.+)$/i);
   if (delItemMatch) {
     const kind = norm(delItemMatch[1]);
@@ -669,13 +659,12 @@ function parseSingleOfflineClause(rawText) {
       }
     } else if (kind === 'lich') {
       const tInfo = extractTimeFromText(hint);
-      for (const blk of blocks.filter((b) => b.type === 'schedule')) {
-        const item = tInfo
-          ? blk.data.items.find((it) => it.time === tInfo.time)
-          : findItemByHint(blk.data.items, hint, (it) => it.title);
-        if (item) {
-          return { reply: `Đã xóa lịch ${item.time} "${item.title}".`, actions: [{ type: 'delete_schedule', id: blk.id, m: item.id }], confidence: 'high' };
-        }
+      const events = Array.isArray(st.calendarEvents) ? st.calendarEvents : [];
+      const item = tInfo
+        ? events.find((it) => it.time === tInfo.time)
+        : findItemByHint(events, hint, (it) => it.title);
+      if (item) {
+        return { reply: `Đã xóa lịch ${item.time} "${item.title}".`, actions: [{ type: 'delete_schedule', id: item.id }], confidence: 'high' };
       }
     } else {
       for (const blk of blocks.filter((b) => b.type === 'links')) {
@@ -696,16 +685,30 @@ function parseSingleOfflineClause(rawText) {
       : { reply: `Chưa tìm thấy thẻ "${targetHint}" để xóa.`, actions: [], confidence: 'high' };
   }
 
-  // Toggle todo item done
+  // Complete calendarEvent or todo item
   if (/^(tick|danh dau|xong|hoan thanh)\s+/.test(n)) {
-    const matchText = text.replace(/^(tick|đánh dấu|danh dau|xong|hoàn thành|hoan thanh)\s+(mục\s+|việc\s+|muc\s+|viec\s+)?/i, '').trim();
+    const isExplicitSched = /^(?:tick|đánh dấu|danh dau|xong|hoàn thành|hoan thanh)\s+(?:lịch|lich)\s+/i.test(text);
+    const matchText = text.replace(/^(tick|đánh dấu|danh dau|xong|hoàn thành|hoan thanh)\s+(?:mục|việc|lịch|muc|viec|lich)?\s*/i, '').trim();
+    if (isExplicitSched) {
+      const events = Array.isArray(st.calendarEvents) ? st.calendarEvents : [];
+      const ev = findItemByHint(events, matchText, (it) => it.title);
+      if (ev) {
+        return { reply: `Đã đánh dấu hoàn thành lịch "${ev.title}" và ngừng nhắc nhở.`, actions: [{ type: 'toggle_schedule', id: ev.id, d: true }], confidence: 'high' };
+      }
+      return { reply: `Không tìm thấy lịch khớp "${matchText}".`, actions: [], confidence: 'high' };
+    }
     for (const blk of blocks.filter((b) => b.type === 'todo')) {
       const item = findItemByHint(blk.data.items, matchText, (it) => it.text);
       if (item) {
         return { reply: `Đã hoàn thành "${item.text}".`, actions: [{ type: 'toggle_todo', id: blk.id, m: item.id, d: true }], confidence: 'high' };
       }
     }
-    return { reply: `Không tìm thấy mục việc khớp "${matchText}".`, actions: [], confidence: 'high' };
+    const events = Array.isArray(st.calendarEvents) ? st.calendarEvents : [];
+    const evFallback = findItemByHint(events, matchText, (it) => it.title);
+    if (evFallback) {
+      return { reply: `Đã đánh dấu hoàn thành lịch "${evFallback.title}" và ngừng nhắc nhở.`, actions: [{ type: 'toggle_schedule', id: evFallback.id, d: true }], confidence: 'high' };
+    }
+    return { reply: `Không tìm thấy mục việc hoặc lịch khớp "${matchText}".`, actions: [], confidence: 'high' };
   }
 
   // Reset / set counter value or target
@@ -809,31 +812,28 @@ function parseSingleOfflineClause(rawText) {
     };
   }
 
-  // Schedule creation / slot addition
+  // Schedule / calendar event creation (integrated into Monthly Calendar & Timeline)
   const timeInfo = extractTimeFromText(text);
   if (timeInfo && (/(thoi gian bieu|lich|moc gio|nhac|gio|luc|tao|them)/.test(n) || /^\d{1,2}[:h]/i.test(text))) {
+    const leadMin = extractLeadMinutesFromText(text);
     const cleanedTitle = text
       .replace(/^(?:(?:tạo|tao|thêm|them|đặt|dat)\s+)?(?:thẻ\s+|the\s+)?(?:thời gian biểu|thoi gian bieu|mốc giờ|moc gio|lịch|lich|nhắc|nhac)\s*:?\s*/i, '')
+      .replace(/(?:nhắc|nhac|báo|bao)\s+(?:trước|truoc)\s+\d+\s*(?:phút|phut|p|giờ|gio|g|h|ngày|ngay)\b/i, '')
       .replace(timeInfo.token, '')
       .replace(/^\s*(?:lúc|luc|vào|vao|[-:,])\s*/i, '')
       .replace(/\s{2,}/g, ' ')
       .trim() || 'Lịch mới';
-    const existingSched = blocks.find((b) => b.type === 'schedule');
-    if (existingSched && !/^(tạo|tao)\s+(thẻ|the)/i.test(text)) {
-      return {
-        reply: `Đã thêm lịch ${timeInfo.time} vào "${existingSched.title}".`,
-        actions: [{ type: 'add_schedule', id: existingSched.id, tm: timeInfo.time, t: cleanedTitle, pl: '' }],
-        confidence: 'high'
-      };
-    }
+    const todayKey = getLocalDateKey(new Date());
+    const leadLabel = leadMin !== null ? ` (báo trước ${leadMin} phút)` : '';
     return {
-      reply: `Đã tạo Thời gian biểu với lịch lúc ${timeInfo.time}.`,
+      reply: `Đã thêm lịch ${timeInfo.time} "${cleanedTitle}"${leadLabel} vào Lịch hôm nay.`,
       actions: [{
-        type: 'create_block',
-        bt: 'schedule',
-        t: 'Thời gian biểu',
-        pl: '◷',
-        it: [`${timeInfo.time}|${cleanedTitle}`]
+        type: 'add_schedule',
+        tm: timeInfo.time,
+        dt: todayKey,
+        rmin: leadMin !== null ? leadMin : undefined,
+        t: cleanedTitle,
+        pl: ''
       }],
       confidence: 'high'
     };
@@ -960,20 +960,23 @@ function buildCompactContext(state) {
 
   const now = new Date();
   const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const todayKey = getLocalDateKey(now);
   const blocks = getActiveBlocks(state).slice(0, 30);
+  const events = (Array.isArray(state.calendarEvents) ? state.calendarEvents : [])
+    .filter((ev) => !ev.done || ev.date === todayKey)
+    .slice(0, 20);
 
   return {
     now: nowHHMM,
+    dt: todayKey,
     p: page?.title || '',
-    pg: state.pages.slice(0, 12).map((p) => `${p.id}:${p.title}`),
+    ev: events.map((ev) => `${ev.id}|${ev.date}|${ev.time}|${ev.done ? 1 : 0}|${ev.title}`),
     b: blocks.map((b) => {
       const entry = { i: b.id, k: b.type, t: b.title };
       if (b.type === 'note' && b.data?.text) {
         entry.v = String(b.data.text).slice(0, 140);
       } else if (b.type === 'todo' && Array.isArray(b.data?.items)) {
         entry.it = b.data.items.slice(0, 20).map((x) => `${x.done ? 1 : 0}:${x.text}`);
-      } else if (b.type === 'schedule' && Array.isArray(b.data?.items)) {
-        entry.it = b.data.items.slice(0, 15).map((x) => `${x.time}|${x.title}${x.place ? `@${x.place}` : ''}`);
       } else if (b.type === 'counter' && b.data) {
         entry.v = { v: b.data.value, g: b.data.target, u: b.data.unit };
       } else if (b.type === 'links' && Array.isArray(b.data?.items)) {
@@ -1043,6 +1046,8 @@ function normalizeAction(raw) {
     t: raw.t ?? raw.title ?? raw.text ?? raw.label ?? raw.theme ?? raw.span ?? raw.layout ?? raw.filter ?? '',
     m: raw.m ?? raw.match ?? raw.itemId ?? raw.mode ?? raw.span ?? '',
     tm: raw.tm ?? raw.time ?? '',
+    dt: raw.dt ?? raw.date ?? '',
+    rmin: raw.rmin,
     pl: raw.pl ?? raw.place ?? raw.icon ?? '',
     u: raw.u ?? raw.url ?? raw.unit ?? '',
     n: raw.n ?? raw.delta ?? raw.value,
@@ -1209,20 +1214,8 @@ function executeValidatedActions(actions) {
     if (!act) continue;
 
     switch (act.type) {
-      case 'create_page': {
-        const title = clampStr(act.t, 80, '').trim() || 'Trang mới';
-        addPage(title, clampStr(act.pl, 24, '◇').trim() || '◇');
-        count += 1;
-        break;
-      }
-      case 'select_page': {
-        const target = findPageByHint(getState().pages, act.id || act.m || act.t);
-        if (target && selectPage(target.id)) count += 1;
-        break;
-      }
       case 'rename_page': {
-        const pages = getState().pages;
-        const target = act.id ? pages.find((p) => p.id === act.id) : getActivePage();
+        const target = getActivePage();
         const nextTitle = clampStr(act.t, 80, '').trim();
         if (target && nextTitle) {
           updatePageMeta(target.id, { title: nextTitle }, { render: true, recordUndo: true });
@@ -1230,15 +1223,8 @@ function executeValidatedActions(actions) {
         }
         break;
       }
-      case 'delete_page': {
-        const pages = getState().pages;
-        if (pages.length <= 1) break;
-        const target = findPageByHint(pages, act.id || act.m || act.t);
-        if (target && removePage(target.id)) count += 1;
-        break;
-      }
       case 'create_block': {
-        const type = ['note', 'todo', 'schedule', 'counter', 'links'].includes(act.bt) ? act.bt : null;
+        const type = ['note', 'todo', 'counter', 'links'].includes(act.bt) ? act.bt : null;
         if (!type) break;
         let data = act.rawData ? { ...act.rawData } : {};
         if (type === 'note' && !data.text) {
@@ -1248,8 +1234,6 @@ function executeValidatedActions(actions) {
             .map((s) => clampStr(String(s), 400, '').trim())
             .filter(Boolean)
             .map((text) => ({ id: uid('td'), text, done: false }));
-        } else if (type === 'schedule' && !Array.isArray(data.items) && act.it) {
-          data.items = act.it.map(parseScheduleLine).filter(Boolean);
         } else if (type === 'links' && !Array.isArray(data.items) && act.it) {
           data.items = act.it.map(parseLinkLine).filter(Boolean);
         } else if (type === 'counter') {
@@ -1258,7 +1242,7 @@ function executeValidatedActions(actions) {
           if (act.u && data.unit === undefined) data.unit = clampStr(act.u, 32, '').trim();
         }
         const validSpan = ['sm', 'md', 'lg'].includes(act.m) ? act.m : (type === 'counter' ? 'sm' : 'md');
-        const defaultIcon = { note: '§', todo: '○', schedule: '◷', counter: '№', links: '⌁' }[type];
+        const defaultIcon = { note: '§', todo: '○', counter: '№', links: '⌁' }[type];
         addBlock(type, {
           title: clampStr(act.t, 100, ''),
           icon: clampStr(act.pl, 24, '').trim() || defaultIcon,
@@ -1432,70 +1416,63 @@ function executeValidatedActions(actions) {
         break;
       }
       case 'add_schedule': {
-        const title = clampStr(act.t, 300, '').trim();
+        const title = clampStr(act.t, 200, '').trim();
         if (!title) break;
-        const time = sanitizeTime(act.tm || '08:00');
-        const place = clampStr(act.pl, 160, '').trim();
-        const target = resolveTargetBlock(act, 'schedule');
-        if (target) {
-          updateBlock(target.id, (blk) => {
-            blk.data.items.push({ id: uid('sc'), time, title, place });
-            blk.data.items.sort((a, b) => a.time.localeCompare(b.time));
-            return blk;
-          });
-        } else {
-          addBlock('schedule', {
-            title: 'Thời gian biểu',
-            icon: '◷',
-            data: { items: [{ id: uid('sc'), time, title, place }] }
-          });
+        const todayKey = getLocalDateKey(new Date());
+        const time = sanitizeTime(act.tm || '09:00');
+        const place = clampStr(act.pl, 120, '').trim();
+        const evPayload = {
+          date: act.dt || todayKey,
+          time,
+          title,
+          place,
+          priority: 'medium'
+        };
+        if (act.rmin !== undefined && act.rmin !== null && Number.isFinite(Number(act.rmin))) {
+          evPayload.remindBeforeMin = clampInt(act.rmin, 30, 0, 40320);
         }
-        count += 1;
+        if (addCalendarEvent(evPayload)) count += 1;
         break;
       }
       case 'update_schedule': {
-        const target = resolveTargetBlock(act, 'schedule');
-        if (!target) break;
-        let changed = false;
-        updateBlock(target.id, (blk) => {
-          let item = act.m ? blk.data.items.find((x) => x.id === act.m) : null;
-          if (!item && act.m) {
-            const mTime = extractTimeFromText(act.m);
-            item = mTime
-              ? blk.data.items.find((x) => x.time === mTime.time)
-              : findItemByHint(blk.data.items, act.m, (x) => x.title);
+        const events = Array.isArray(getState().calendarEvents) ? getState().calendarEvents : [];
+        const hint = act.m || act.t;
+        const mTime = extractTimeFromText(act.m || '');
+        const item = (act.id ? events.find((x) => x.id === act.id) : null)
+          || (mTime ? events.find((x) => x.time === mTime.time) : null)
+          || (hint ? findItemByHint(events, hint, (x) => x.title) : null);
+        if (item) {
+          const patch = {};
+          if (act.tm) patch.time = sanitizeTime(act.tm);
+          if (act.dt) patch.date = act.dt;
+          if (act.t && String(act.t).trim()) patch.title = clampStr(String(act.t), 200, '').trim();
+          if (act.pl) patch.place = clampStr(String(act.pl), 120, '').trim();
+          if (act.rmin !== undefined && act.rmin !== null && Number.isFinite(Number(act.rmin))) {
+            patch.remindBeforeMin = clampInt(act.rmin, item.remindBeforeMin, 0, 40320);
           }
-          if (item) {
-            if (act.tm) item.time = sanitizeTime(act.tm);
-            if (act.t && String(act.t).trim()) item.title = clampStr(String(act.t), 300, '').trim();
-            if (act.pl) item.place = clampStr(String(act.pl), 160, '').trim();
-            blk.data.items.sort((a, b) => a.time.localeCompare(b.time));
-            changed = true;
-          }
-          return blk;
-        });
-        if (changed) count += 1;
+          if (updateCalendarEvent(item.id, patch)) count += 1;
+        }
+        break;
+      }
+      case 'toggle_schedule': {
+        const events = Array.isArray(getState().calendarEvents) ? getState().calendarEvents : [];
+        const hint = act.m || act.t;
+        const item = (act.id ? events.find((x) => x.id === act.id) : null)
+          || (hint ? findItemByHint(events, hint, (x) => x.title) : null);
+        if (item) {
+          const forceDone = act.d !== undefined && act.d !== null ? Boolean(act.d) : undefined;
+          if (toggleCalendarEventDone(item.id, forceDone)) count += 1;
+        }
         break;
       }
       case 'delete_schedule': {
+        const events = Array.isArray(getState().calendarEvents) ? getState().calendarEvents : [];
         const hint = act.m || act.t;
         const tInfo = extractTimeFromText(act.tm || hint);
-        const pools = act.id
-          ? getActiveBlocks().filter((b) => b.id === act.id && b.type === 'schedule')
-          : getActiveBlocks().filter((b) => b.type === 'schedule');
-        for (const target of pools) {
-          const item = target.data.items.find((x) => x.id === hint)
-            || (tInfo ? target.data.items.find((x) => x.time === tInfo.time) : null)
-            || findItemByHint(target.data.items, hint, (x) => x.title);
-          if (item) {
-            updateBlock(target.id, (blk) => {
-              blk.data.items = blk.data.items.filter((x) => x.id !== item.id);
-              return blk;
-            });
-            count += 1;
-            break;
-          }
-        }
+        const item = (act.id ? events.find((x) => x.id === act.id) : null)
+          || (tInfo ? events.find((x) => x.time === tInfo.time) : null)
+          || (hint ? findItemByHint(events, hint, (x) => x.title) : null);
+        if (item && removeCalendarEvent(item.id)) count += 1;
         break;
       }
       case 'adjust_counter': {

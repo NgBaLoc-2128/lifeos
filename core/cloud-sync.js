@@ -27,6 +27,7 @@ import {
   replaceWorkspace,
   subscribe as subscribeStore
 } from './storage.js';
+import { clearAccessToken } from './google-calendar.js';
 
 const DEVICE_ID_KEY = 'lifeos.sync.device.v1';
 const SESSION_PASS_KEY = 'lifeos.sync.pass.v1';
@@ -200,7 +201,8 @@ export function handleFirestoreError(error, operationType, path) {
 function summarizeState(st) {
   const pages = Array.isArray(st?.pages) ? st.pages : [];
   const cards = pages.reduce((acc, p) => acc + (Array.isArray(p.blocks) ? p.blocks.length : 0), 0);
-  return { pageCount: pages.length, cardCount: cards };
+  const events = Array.isArray(st?.calendarEvents) ? st.calendarEvents.length : 0;
+  return { pageCount: 1, cardCount: cards, eventCount: events };
 }
 
 function canonicalJson(st) {
@@ -561,6 +563,7 @@ export async function initCloudSync(options = {}) {
 
       if (!currentUser) {
         clearSessionPassphrase();
+        clearAccessToken();
         syncStatus = 'signed-out';
         emitSync();
         return;
@@ -804,6 +807,7 @@ export async function signOutCloud() {
   clearPushTimer();
   detachVaultListener();
   clearSessionPassphrase();
+  clearAccessToken();
   if (auth) {
     try {
       await signOut(auth);
