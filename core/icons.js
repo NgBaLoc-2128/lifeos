@@ -173,6 +173,9 @@ const UI_ICONS = {
   flag: [
     ['path', { d: 'M6 4v16' }],
     ['path', { d: 'M6 4.5h11l-2.2 4 2.2 4H6' }]
+  ],
+  arrowRight: [
+    ['path', { d: 'M5 12h14M13.5 6.5 19 12l-5.5 5.5' }]
   ]
 };
 

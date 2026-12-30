@@ -4,6 +4,7 @@ import {
   decryptBackupData,
   el,
   encryptBackupData,
+  sanitizeOwnerName,
   sanitizeWorkspaceState,
   wipeDeviceData
 } from './security.js';
@@ -40,6 +41,7 @@ import {
   updateSettings
 } from './storage.js';
 import { createMonthlyCalendarElement } from './calendar-widget.js';
+import { isWelcomeIntroActive, mountWelcomeIntro } from './welcome-intro.js';
 import { WIDGET_META, createCardElement } from '../widgets/registry.js';
 import {
   GEMINI_MODELS,
@@ -395,6 +397,12 @@ function openCommandPalette() {
         }
       }
     })),
+    {
+      glyph: '✦',
+      label: 'Mở màn hình chào (Intro)',
+      group: 'Giao diện',
+      run: showWelcomeIntro
+    },
     {
       glyph: '◷',
       label: 'Mở / Thu gọn Lịch tháng',
@@ -1205,6 +1213,37 @@ function openSettingsModal() {
       ? `Đã đăng nhập (${syncSnap.user.email || 'Google'}) — cần nhập khóa đồng bộ.`
       : 'Chưa bật. Dữ liệu hiện chỉ lưu riêng trên máy này.';
 
+  const ownerInput = el('input', {
+    type: 'text',
+    id: 'settings-owner-name',
+    className: 'lo-input',
+    maxlength: 60,
+    placeholder: 'Ví dụ: Bá Lộc',
+    value: sanitizeOwnerName(st.ownerName),
+    'aria-label': 'Tên hiển thị trên màn hình chào'
+  });
+  const saveOwnerName = () => {
+    const clean = sanitizeOwnerName(ownerInput.value);
+    ownerInput.value = clean;
+    updateSettings({ ownerName: clean }, { render: false });
+  };
+  ownerInput.addEventListener('change', saveOwnerName);
+  ownerInput.addEventListener('blur', saveOwnerName);
+
+  const introToggle = el('button', {
+    type: 'button',
+    className: `lo-toggle${st.showWelcomeIntro !== false ? ' is-on' : ''}`,
+    role: 'switch',
+    'aria-checked': st.showWelcomeIntro !== false ? 'true' : 'false',
+    'aria-label': 'Hiện màn hình chào mỗi lần mở trang',
+    onClick: () => {
+      const next = getState().showWelcomeIntro === false;
+      updateSettings({ showWelcomeIntro: next }, { render: false });
+      introToggle.classList.toggle('is-on', next);
+      introToggle.setAttribute('aria-checked', next ? 'true' : 'false');
+    }
+  });
+
   openModalShell('Cài đặt & Sao lưu', [
     el('section', { className: 'lo-section' }, [
       el('div', { className: 'lo-section-title', text: 'Đồng bộ đa thiết bị (Mã hóa đầu cuối)' }),
@@ -1226,6 +1265,31 @@ function openSettingsModal() {
           el('div', { className: 'lo-section-desc', text: 'Ban ngày dùng nền sáng ấm, buổi tối tự chuyển sang nền tối dịu mắt.' })
         ]),
         autoNightToggle
+      ])
+    ]),
+    el('section', { className: 'lo-section' }, [
+      el('div', { className: 'lo-section-title', text: 'Lời chào & Chủ nhân' }),
+      el('div', { className: 'lo-field-stack' }, [
+        el('label', { className: 'lo-label', for: 'settings-owner-name', text: 'Tên hiển thị trên màn hình chào' }),
+        ownerInput
+      ]),
+      el('div', { className: 'lo-field-row' }, [
+        el('div', null, [
+          el('div', { className: 'lo-label', text: 'Hiện màn hình chào mỗi lần mở trang' }),
+          el('div', { className: 'lo-section-desc', text: 'Bấm "Bắt đầu" hoặc nhấn Enter để vào không gian làm việc.' })
+        ]),
+        introToggle
+      ]),
+      el('div', { className: 'lo-btn-row' }, [
+        el('button', {
+          type: 'button',
+          className: 'lo-btn lo-btn-soft',
+          text: 'Xem lại màn hình chào',
+          onClick: () => {
+            saveOwnerName();
+            showWelcomeIntro();
+          }
+        })
       ])
     ]),
     el('section', { className: 'lo-section' }, [
@@ -1858,8 +1922,19 @@ function render(st, meta = { render: true }) {
   }
 }
 
+function showWelcomeIntro() {
+  closeActivePopover();
+  closeModal();
+  closeMobileDrawer();
+  mountWelcomeIntro(getState(), {
+    onSelectTheme: (themeId) => setTheme(themeId),
+    onEnter: () => {}
+  });
+}
+
 function bindGlobalShortcuts() {
   document.addEventListener('keydown', (e) => {
+    if (isWelcomeIntroActive()) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       if (overlayRoot.firstChild) closeModal();
@@ -1914,6 +1989,9 @@ function registerServiceWorker() {
 subscribe(render);
 bindGlobalShortcuts();
 render(getState(), { render: true });
+if (getState().showWelcomeIntro !== false) {
+  showWelcomeIntro();
+}
 subscribeSync(updateSyncChip);
 initCloudSync({
   onRemoteApplied: () => showToast('Đã cập nhật dữ liệu mới từ thiết bị khác.')
