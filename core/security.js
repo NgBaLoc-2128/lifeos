@@ -5,6 +5,37 @@ const ALLOWED_TYPES = new Set(['note', 'todo', 'schedule', 'counter', 'links']);
 const ALLOWED_SPANS = new Set(['sm', 'md', 'lg']);
 const ALLOWED_LAYOUTS = new Set(['grid', 'stack']);
 const ALLOWED_PROTOCOLS = new Set(['https:', 'http:', 'mailto:']);
+const ALLOWED_PRIORITIES = new Set(['none', 'low', 'medium', 'high']);
+
+export const PRIORITY_META = [
+  { id: 'none', label: 'Mặc định', desc: 'Trung tính' },
+  { id: 'low', label: 'Thấp', desc: 'Xanh dịu — ghi nhớ nhẹ' },
+  { id: 'medium', label: 'Quan trọng', desc: 'Vàng ấm — cần ưu tiên' },
+  { id: 'high', label: 'Khẩn cấp', desc: 'Đỏ san hô — cần làm ngay' }
+];
+
+export function sanitizePriority(raw) {
+  return typeof raw === 'string' && ALLOWED_PRIORITIES.has(raw) ? raw : 'none';
+}
+
+export function sanitizeDateKey(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  const match = s.match(/^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(year, month - 1, day);
+  if (
+    check.getFullYear() !== year ||
+    check.getMonth() !== month - 1 ||
+    check.getDate() !== day
+  ) {
+    return null;
+  }
+  return s;
+}
 
 export function normalizeThemeId(rawTheme, fallback = 'sand-moss') {
   if (rawTheme === 'warm-wood' || rawTheme === 'quiet-stone' || rawTheme === 'dark' || rawTheme === 'night') {
@@ -246,6 +277,7 @@ function sanitizeBlocksList(rawBlocks, seenIds = new Set()) {
       title: clampStr(b.title, 100, '').trim(),
       icon: clampStr(b.icon, 32, DEFAULT_ICONS[type]).trim() || DEFAULT_ICONS[type],
       span,
+      priority: sanitizePriority(b.priority),
       data: sanitizeBlockData(type, b.data),
       updatedAt: clampNum(b.updatedAt, Date.now(), 0, 9e15)
     });
@@ -253,16 +285,43 @@ function sanitizeBlocksList(rawBlocks, seenIds = new Set()) {
   return blocks;
 }
 
+function sanitizeCalendarEvents(rawEvents) {
+  const list = Array.isArray(rawEvents) ? rawEvents.slice(0, 500) : [];
+  const seenIds = new Set();
+  const events = [];
+  for (const it of list) {
+    if (!it || typeof it !== 'object') continue;
+    const date = sanitizeDateKey(it.date);
+    const title = clampStr(it.title, 200, '').trim();
+    if (!date || !title) continue;
+    let id = clampStr(it.id, 64, '').trim();
+    if (!id || seenIds.has(id)) id = uid('ev');
+    seenIds.add(id);
+    events.push({
+      id,
+      date,
+      time: sanitizeTime(it.time),
+      title,
+      place: clampStr(it.place, 120, '').trim(),
+      priority: sanitizePriority(it.priority)
+    });
+  }
+  events.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+  return events;
+}
+
 export function createEmptyState() {
   return {
     version: 2,
     activePageId: 'pg_home',
     sidebarCollapsed: false,
+    calendarCollapsed: false,
     layoutMode: 'grid',
     theme: 'sand-moss',
     autoNight: false,
     nightTheme: 'warm-wood',
     aiPrivacyStrict: true,
+    calendarEvents: [],
     pages: [
       {
         id: 'pg_home',
@@ -322,11 +381,13 @@ export function sanitizeWorkspaceState(raw) {
     version: 2,
     activePageId,
     sidebarCollapsed: Boolean(raw.sidebarCollapsed),
+    calendarCollapsed: Boolean(raw.calendarCollapsed),
     layoutMode,
     theme,
     autoNight: Boolean(raw.autoNight),
     nightTheme,
     aiPrivacyStrict: raw.aiPrivacyStrict === undefined ? true : Boolean(raw.aiPrivacyStrict),
+    calendarEvents: sanitizeCalendarEvents(raw.calendarEvents),
     pages
   };
 }

@@ -3,6 +3,8 @@ import {
   DEFAULT_ICONS,
   createEmptyState,
   normalizeThemeId,
+  sanitizeDateKey,
+  sanitizePriority,
   sanitizeWorkspaceState,
   uid
 } from './security.js';
@@ -215,6 +217,7 @@ export function addBlock(type, initial = {}) {
       : DEFAULT_BLOCK_TITLES[type] || 'Thẻ mới',
     icon: initial.icon || DEFAULT_ICONS[type] || '◈',
     span: initial.span || (type === 'counter' ? 'sm' : 'md'),
+    priority: sanitizePriority(initial.priority),
     data: defaultDataFor(type, initial.data),
     updatedAt: Date.now()
   };
@@ -306,6 +309,54 @@ export function cycleBlockSpan(id) {
   }, { recordUndo: false, render: true });
 }
 
+export function setBlockPriority(id, priority) {
+  if (!['none', 'low', 'medium', 'high'].includes(priority)) return null;
+  return updateBlock(id, (blk) => {
+    blk.priority = priority;
+    return blk;
+  }, { recordUndo: true, render: true });
+}
+
+export function toggleCalendarCollapsed(force) {
+  const next = typeof force === 'boolean' ? force : !state.calendarCollapsed;
+  state = { ...state, calendarCollapsed: next };
+  notify({ render: true, reason: 'calendar-toggle' });
+}
+
+export function addCalendarEvent(rawEvent = {}) {
+  const safeDate = sanitizeDateKey(rawEvent.date);
+  const title = typeof rawEvent.title === 'string' ? rawEvent.title.trim().slice(0, 200) : '';
+  if (!safeDate || !title) return null;
+  const snapshot = cloneState(state);
+  const event = {
+    id: uid('ev'),
+    date: safeDate,
+    time: typeof rawEvent.time === 'string' ? rawEvent.time.trim() : '09:00',
+    title,
+    place: typeof rawEvent.place === 'string' ? rawEvent.place.trim().slice(0, 120) : '',
+    priority: sanitizePriority(rawEvent.priority)
+  };
+  const next = sanitizeWorkspaceState({
+    ...state,
+    calendarEvents: [...(Array.isArray(state.calendarEvents) ? state.calendarEvents : []), event]
+  });
+  pushUndo(snapshot);
+  state = next;
+  notify({ render: true, reason: 'add-calendar-event' });
+  return state.calendarEvents.find((e) => e.id === event.id) || null;
+}
+
+export function removeCalendarEvent(eventId) {
+  const list = Array.isArray(state.calendarEvents) ? state.calendarEvents : [];
+  const target = list.find((e) => e.id === eventId);
+  if (!target) return null;
+  const snapshot = cloneState(state);
+  pushUndo(snapshot);
+  state = { ...state, calendarEvents: list.filter((e) => e.id !== eventId) };
+  notify({ render: true, reason: 'remove-calendar-event', removedTitle: target.title });
+  return target;
+}
+
 export function setTheme(themeId) {
   const normalized = normalizeThemeId(themeId, '');
   if (!THEMES.some((t) => t.id === normalized)) return;
@@ -333,6 +384,7 @@ export function updateSettings(patch, options = {}) {
 
 export function hasUserContent(st = state) {
   if (!st || typeof st !== 'object' || !Array.isArray(st.pages)) return false;
+  if (Array.isArray(st.calendarEvents) && st.calendarEvents.length > 0) return true;
   if (st.pages.length > 1) return true;
   const home = st.pages[0];
   if (!home) return false;

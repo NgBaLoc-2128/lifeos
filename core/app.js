@@ -33,11 +33,13 @@ import {
   setLayoutMode,
   setTheme,
   subscribe,
+  toggleCalendarCollapsed,
   toggleSidebar,
   undo,
   updatePageMeta,
   updateSettings
 } from './storage.js';
+import { createMonthlyCalendarElement } from './calendar-widget.js';
 import { WIDGET_META, createCardElement } from '../widgets/registry.js';
 import {
   GEMINI_MODELS,
@@ -393,6 +395,12 @@ function openCommandPalette() {
         }
       }
     })),
+    {
+      glyph: '◷',
+      label: 'Mở / Thu gọn Lịch tháng',
+      group: 'Bố cục',
+      run: () => toggleCalendarCollapsed()
+    },
     {
       glyph: '◧',
       label: 'Đóng / Mở thanh bên (Ctrl+\\)',
@@ -1715,6 +1723,14 @@ function renderPage(st, meta = {}) {
   pageHost.appendChild(hero);
   syncHeroPills(st);
 
+  // Real-Time Monthly Calendar & Live Day Timeline (always updated every second)
+  const calendarNode = createMonthlyCalendarElement(st, {
+    onDeleteEvent: (ev) => {
+      showToast(`Đã xóa sự kiện "${ev.title}"`, 'Hoàn tác', () => undo());
+    }
+  });
+  pageHost.appendChild(calendarNode);
+
   if (filter !== 'all') {
     const lensObj = LENS_ITEMS.find((l) => l.key === filter);
     pageHost.appendChild(
@@ -1827,7 +1843,7 @@ function render(st, meta = { render: true }) {
     !localSavePromptShown &&
     !isLocked &&
     meta.source !== 'cloud' &&
-    ['add-block', 'update-block', 'add-page'].includes(meta.reason)
+    ['add-block', 'update-block', 'add-page', 'add-calendar-event'].includes(meta.reason)
   ) {
     const snap = getSyncSnapshot();
     if (snap.configAvailable && snap.status === 'signed-out') {
