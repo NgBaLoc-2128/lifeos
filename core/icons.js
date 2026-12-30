@@ -145,6 +145,17 @@ const UI_ICONS = {
     ['circle', { cx: '15', cy: '12', r: '1', fill: 'currentColor', stroke: 'none' }],
     ['circle', { cx: '9', cy: '17', r: '1', fill: 'currentColor', stroke: 'none' }],
     ['circle', { cx: '15', cy: '17', r: '1', fill: 'currentColor', stroke: 'none' }]
+  ],
+  cloud: [
+    ['path', { d: 'M7 18h10.5a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.7 8.4 3.8 3.8 0 0 0 7 18Z' }]
+  ],
+  cloudCheck: [
+    ['path', { d: 'M7 18h10.5a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.7 8.4 3.8 3.8 0 0 0 7 18Z' }],
+    ['path', { d: 'm9.2 13.5 2 2 4-4' }]
+  ],
+  shield: [
+    ['path', { d: 'M12 3.2 19 6v5.4c0 4.6-3 7.8-7 9.4-4-1.6-7-4.8-7-9.4V6l7-2.8Z' }],
+    ['path', { d: 'm9 12.2 2.1 2.1 4.1-4.1' }]
   ]
 };
 

@@ -1678,6 +1678,87 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .lo-security-note { padding: 10px 12px; border-radius: 10px; background: var(--lo-accent-soft); font-size: 0.79rem; color: var(--lo-ink); line-height: 1.5; }
 .lo-subtle-empty { font-size: 0.8rem; color: var(--lo-ink-muted); padding: 4px 2px; }
 
+/* Cloud Sync Pill & Modal */
+.lo-sync-pill {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--lo-ink-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.lo-sync-pill:hover {
+  background: var(--lo-fill-subtle);
+  color: var(--lo-ink);
+  border-color: var(--lo-border);
+}
+.lo-sync-pill svg { width: 15px; height: 15px; flex-shrink: 0; }
+.lo-sync-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.lo-sync-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 99px;
+  background: var(--lo-ink-muted);
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+.lo-sync-dot.is-synced { background: var(--lo-accent); opacity: 1; }
+.lo-sync-dot.is-syncing { background: var(--lo-accent); opacity: 0.85; animation: lo-sync-pulse 1.2s ease-in-out infinite; }
+.lo-sync-dot.is-locked { background: #C28C3A; opacity: 1; }
+.lo-sync-dot.is-error { background: var(--lo-danger); opacity: 1; }
+.lo-sync-dot.is-offline { background: var(--lo-ink-muted); opacity: 0.75; }
+@keyframes lo-sync-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50% { transform: scale(1.3); opacity: 0.45; }
+}
+.lo-sync-account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--lo-fill-subtle);
+  border: 1px solid var(--lo-border);
+}
+.lo-sync-account-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lo-sync-email { font-size: 0.84rem; font-weight: 600; color: var(--lo-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lo-sync-meta { font-size: 0.76rem; color: var(--lo-ink-secondary); line-height: 1.4; }
+.lo-sync-conflict {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--lo-fill-subtle);
+  border: 1px solid var(--lo-border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lo-sync-conflict-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.lo-sync-conflict-card {
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--lo-card-bg);
+  border: 1px solid var(--lo-border);
+  font-size: 0.79rem;
+  color: var(--lo-ink-secondary);
+}
+.lo-sync-conflict-card strong { display: block; color: var(--lo-ink); margin-bottom: 2px; font-size: 0.82rem; }
+.lo-sync-link { text-decoration: none; }
+.lo-sync-status { font-size: 0.79rem; color: var(--lo-ink-secondary); line-height: 1.45; }
+.lo-sync-status.is-error { color: var(--lo-danger); }
+.lo-sync-status.is-ok { color: var(--lo-accent); }
+.lo-sync-warn { font-size: 0.76rem; color: var(--lo-ink-secondary); line-height: 1.45; }
+
 /* Privacy Shield Lock Screen */
 .lo-privacy-shield { position: fixed; inset: 0; z-index: 150; background: var(--lo-canvas-bg); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; gap: 12px; }
 .lo-privacy-glyph { font-size: 2.1rem; color: var(--lo-accent); }
@@ -1783,7 +1864,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .lo-page-title-input { font-size: 1.55rem; }
   .lo-page-icon-btn { width: 32px; height: 32px; font-size: 1.25rem; }
   .lo-hero-pill { max-width: calc(100vw - 36px); }
-  .lo-hide-sm, .lo-ai-mode, .lo-crumb-sep, .lo-crumb-root { display: none; }
+  .lo-hide-sm, .lo-ai-mode, .lo-crumb-sep, .lo-crumb-root, .lo-sync-label { display: none; }
+  .lo-sync-pill { padding: 0 8px; }
   .lo-grid { grid-template-columns: 1fr; gap: 12px; }
   .lo-card, .lo-card[data-span="sm"], .lo-card[data-span="md"], .lo-card[data-span="lg"] {
     grid-column: span 1;

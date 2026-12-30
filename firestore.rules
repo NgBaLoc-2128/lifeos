@@ -1,0 +1,139 @@
+rules_version = '2';
+
+// Assumed Data Model:
+//   Collection: vaults (document ID: {userId} matching Firebase Auth UID)
+//   Fields (all 13 required; no extra keys permitted):
+//     - ownerId: string (1..128, == userId and == request.auth.uid on create, immutable)
+//     - format: string (exact 'lifeos-e2ee-v1')
+//     - version: int (exact 2)
+//     - cipher: string (exact 'AES-GCM-256')
+//     - kdf: string (exact 'PBKDF2-SHA256')
+//     - iterations: int (210000..1000000)
+//     - salt: string (16..64 chars, base64 RE2 pattern)
+//     - iv: string (12..32 chars, base64 RE2 pattern)
+//     - payload: string (16..700000 chars, ciphertext validated by type and length bounds to avoid RE2 limits on large blobs)
+//     - deviceId: string (4..64 chars, [A-Za-z0-9_-]+)
+//     - revision: int (1..1000000000, == 1 on create, == resource.data.revision + 1 on update)
+//     - createdAt: timestamp (== request.time on create, immutable)
+//     - updatedAt: timestamp (== request.time on create and update)
+//
+// Access Matrix:
+//   Collection: vaults/{userId}
+//     - get:    owner only (request.auth != null && request.auth.uid == userId && (resource == null || resource.data.ownerId == request.auth.uid))
+//     - list:   denied (false)
+//     - create: owner only, valid schema, ownerId == userId == request.auth.uid, revision == 1, createdAt == updatedAt == request.time
+//     - update: owner only, existing ownerId == request.auth.uid, valid schema, ownerId & createdAt immutable, revision == old + 1, updatedAt == request.time
+//     - delete: owner only, existing ownerId == request.auth.uid
+//   All other paths: denied (false)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidBase64Short(val, minLen, maxLen) {
+      return val is string
+        && val.size() >= minLen
+        && val.size() <= maxLen
+        && val.matches('^[A-Za-z0-9+/]+=*$');
+    }
+
+    function isValidVault(data) {
+      return hasRequiredFields([
+          'ownerId',
+          'format',
+          'version',
+          'cipher',
+          'kdf',
+          'iterations',
+          'salt',
+          'iv',
+          'payload',
+          'deviceId',
+          'revision',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId',
+          'format',
+          'version',
+          'cipher',
+          'kdf',
+          'iterations',
+          'salt',
+          'iv',
+          'payload',
+          'deviceId',
+          'revision',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.format == 'lifeos-e2ee-v1'
+        && data.version is int
+        && data.version == 2
+        && data.cipher == 'AES-GCM-256'
+        && data.kdf == 'PBKDF2-SHA256'
+        && data.iterations is int
+        && data.iterations >= 210000
+        && data.iterations <= 1000000
+        && isValidBase64Short(data.salt, 16, 64)
+        && isValidBase64Short(data.iv, 12, 32)
+        && data.payload is string
+        && data.payload.size() >= 16
+        && data.payload.size() <= 700000
+        && data.deviceId is string
+        && data.deviceId.size() >= 4
+        && data.deviceId.size() <= 64
+        && data.deviceId.matches('^[A-Za-z0-9_-]+$')
+        && data.revision is int
+        && data.revision >= 1
+        && data.revision <= 1000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /vaults/{userId} {
+      allow get: if isOwner(userId) && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidVault(request.resource.data)
+        && request.resource.data.ownerId == userId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.revision == 1
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && resource.data.ownerId == request.auth.uid
+        && isValidVault(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && request.resource.data.revision == resource.data.revision + 1
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
