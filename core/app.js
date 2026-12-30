@@ -34,6 +34,7 @@ import {
   setLayoutMode,
   setTheme,
   subscribe,
+  toggleBoardCollapsed,
   toggleCalendarCollapsed,
   toggleSidebar,
   undo,
@@ -41,6 +42,7 @@ import {
   updateSettings
 } from './storage.js';
 import { createMonthlyCalendarElement } from './calendar-widget.js';
+import { createNoteBoardElement, openStickyNoteModal } from './note-board.js';
 import { isWelcomeIntroActive, mountWelcomeIntro } from './welcome-intro.js';
 import { WIDGET_META, createCardElement } from '../widgets/registry.js';
 import {
@@ -331,6 +333,22 @@ function openModalShell(title, bodyContent) {
   overlayRoot.appendChild(backdrop);
 }
 
+function openNoteById(blockId) {
+  openStickyNoteModal(blockId, {
+    onBeforeOpen: closeModal,
+    onDeleteNote: handleDeleteBlock,
+    onClosed: () => render(getState(), { render: true, reason: 'note-board-refresh' })
+  });
+}
+
+function createAndOpenStickyNote() {
+  const blk = addBlock('note');
+  if (blk) {
+    if (getState().boardCollapsed) toggleBoardCollapsed(false);
+    openNoteById(blk.id);
+  }
+}
+
 function openAddBlockMenu(anchorEl) {
   openMenuPopover(
     anchorEl,
@@ -339,7 +357,7 @@ function openAddBlockMenu(anchorEl) {
       ...WIDGET_META.map((m) => ({
         label: m.name,
         icon: m.glyph,
-        onClick: () => addBlock(m.type)
+        onClick: () => (m.type === 'note' ? createAndOpenStickyNote() : addBlock(m.type))
       }))
     ],
     { align: 'end', ariaLabel: 'Tạo thẻ mới' }
@@ -357,7 +375,13 @@ function openCommandPalette() {
   const st = getState();
   const blocks = getActiveBlocks(st);
   const baseCommands = [
-    ...WIDGET_META.map((m) => ({
+    {
+      glyph: '§',
+      label: 'Dán giấy note mới lên bảng',
+      group: 'Tạo thẻ',
+      run: createAndOpenStickyNote
+    },
+    ...WIDGET_META.filter((m) => m.type !== 'note').map((m) => ({
       glyph: m.glyph,
       label: `Tạo ${m.name}`,
       group: 'Tạo thẻ',
@@ -386,9 +410,13 @@ function openCommandPalette() {
     })),
     ...blocks.map((b) => ({
       glyph: b.icon && !b.icon.startsWith('svg:') ? b.icon : '◇',
-      label: `Đi tới: ${b.title}`,
+      label: b.type === 'note' ? `Mở giấy note: ${b.title}` : `Đi tới: ${b.title}`,
       group: 'Thẻ đang có',
       run: () => {
+        if (b.type === 'note') {
+          openNoteById(b.id);
+          return;
+        }
         const card = pageHost?.querySelector(`[data-block-id="${b.id}"]`);
         if (card) {
           card.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -402,6 +430,12 @@ function openCommandPalette() {
       label: 'Mở màn hình chào (Intro)',
       group: 'Giao diện',
       run: showWelcomeIntro
+    },
+    {
+      glyph: '◫',
+      label: 'Mở / Thu gọn Bảng ghi chú',
+      group: 'Bố cục',
+      run: () => toggleBoardCollapsed()
     },
     {
       glyph: '◷',
@@ -1810,19 +1844,75 @@ function renderPage(st, meta = {}) {
     );
   }
 
-  // Empty state (elevated tool tiles, staggered on page open)
-  if (visibleBlocks.length === 0) {
-    const isFiltered = filter !== 'all';
+  const noteBlocks = page.blocks.filter((b) => b.type === 'note');
+  const otherBlocks = visibleBlocks.filter((b) => b.type !== 'note');
+
+  // Prominent Photorealistic Bulletin Board ("Bảng ghi chú")
+  if (filter === 'all' || filter === 'note') {
+    pageHost.appendChild(
+      createNoteBoardElement(st, {
+        onAddNote: createAndOpenStickyNote,
+        onOpenNote: openNoteById
+      })
+    );
+  }
+
+  if (filter === 'note') {
+    // Board already displays all sticky notes (or its empty prompt)
+  } else if (filter === 'all' && page.blocks.length === 0) {
+    // Empty state (elevated tool tiles, staggered on page open)
+    pageHost.appendChild(
+      el('section', { className: 'lo-empty', 'aria-label': 'Chọn công cụ thêm thẻ' }, [
+        el('p', {
+          className: 'lo-empty-lead',
+          text: 'Trang này đang trống. Dán giấy note lên bảng ở trên, chọn công cụ bên dưới để tạo thẻ đầu tiên, hoặc gõ yêu cầu vào ô trợ lý ở cuối màn hình.'
+        }),
+        el('div', { className: 'lo-empty-list' },
+          WIDGET_META.map((m, idx) => {
+            const tile = el('button', {
+              type: 'button',
+              className: `lo-empty-row${staggerAll ? ' is-stagger-in' : ''}`,
+              onClick: () => (m.type === 'note' ? createAndOpenStickyNote() : addBlock(m.type))
+            }, [
+              el('span', { className: 'lo-empty-row-glyph', text: m.glyph, 'aria-hidden': 'true' }),
+              el('div', { className: 'lo-empty-row-main' }, [
+                el('div', { className: 'lo-empty-row-name', text: m.name }),
+                el('div', { className: 'lo-empty-row-desc', text: m.desc })
+              ]),
+              el('span', { className: 'lo-empty-row-plus', text: m.type === 'note' ? '+ Dán giấy note' : '+ Tạo thẻ', 'aria-hidden': 'true' })
+            ]);
+            if (staggerAll) tile.style.setProperty('--stagger-i', String(Math.min(idx, 8)));
+            return tile;
+          })
+        )
+      ])
+    );
+  } else if (filter === 'all' && otherBlocks.length === 0 && noteBlocks.length > 0) {
+    // Keep the board as the star while offering 1-click pills for other widgets
+    pageHost.appendChild(
+      el('div', { className: 'lo-quick-tools', 'aria-label': 'Thêm công cụ khác' }, [
+        el('span', { className: 'lo-quick-tools-label', text: 'Thêm thẻ khác:' }),
+        ...WIDGET_META.filter((m) => m.type !== 'note').map((m) =>
+          el('button', {
+            type: 'button',
+            className: 'lo-quick-tool-pill',
+            onClick: () => addBlock(m.type)
+          }, [
+            el('span', { text: m.glyph, 'aria-hidden': 'true' }),
+            el('span', { text: m.name })
+          ])
+        )
+      ])
+    );
+  } else if (otherBlocks.length === 0) {
     pageHost.appendChild(
       el('section', { className: 'lo-empty', 'aria-label': 'Trang đang trống' }, [
         el('p', {
           className: 'lo-empty-lead',
-          text: isFiltered
-            ? 'Trang này chưa có thẻ nào thuộc loại đang lọc.'
-            : 'Trang này đang trống. Bấm chọn một công cụ bên dưới để tạo thẻ đầu tiên, hoặc gõ yêu cầu vào ô trợ lý ở cuối màn hình.'
+          text: 'Trang này chưa có thẻ nào thuộc loại đang lọc.'
         }),
         el('div', { className: 'lo-empty-list' },
-          (isFiltered ? WIDGET_META.filter((m) => m.type === filter) : WIDGET_META).map((m, idx) => {
+          WIDGET_META.filter((m) => m.type === filter).map((m, idx) => {
             const tile = el('button', {
               type: 'button',
               className: `lo-empty-row${staggerAll ? ' is-stagger-in' : ''}`,
@@ -1843,7 +1933,7 @@ function renderPage(st, meta = {}) {
     );
   } else {
     const grid = el('div', { className: `lo-grid${st.layoutMode === 'stack' ? ' is-stack' : ''}` });
-    visibleBlocks.forEach((blk, idx) => {
+    otherBlocks.forEach((blk, idx) => {
       const card = createCardElement(blk, { onDelete: handleDeleteBlock });
       if (!card) return;
       if (staggerAll) {
