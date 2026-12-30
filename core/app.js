@@ -2471,8 +2471,35 @@ function showWelcomeIntro() {
   closeModal();
   closeMobileDrawer();
   mountWelcomeIntro(getState(), {
+    syncStatus: getSyncSnapshot().status,
     onSelectTheme: (themeId) => setTheme(themeId),
-    onEnter: () => {}
+    onEnter: () => {},
+    onNavigate: (target) => {
+      if (target === 'sync') {
+        openCloudSyncModal();
+      } else if (target === 'board') {
+        setActiveFilter('all');
+        if (getState().boardCollapsed) toggleBoardCollapsed(false);
+        requestAnimationFrame(() => {
+          const boardEl = document.querySelector('.lo-board-section');
+          if (boardEl) boardEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      } else if (target === 'calendar') {
+        setActiveFilter('schedule');
+        if (getState().calendarCollapsed) toggleCalendarCollapsed(false);
+        requestAnimationFrame(() => {
+          const calEl = document.querySelector('.lo-cal-card');
+          if (calEl) calEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      } else if (target === 'todo') {
+        setActiveFilter('todo');
+      } else if (target === 'ai') {
+        setActiveFilter('all');
+        requestAnimationFrame(() => {
+          if (aiInputEl && !aiInputEl.disabled) aiInputEl.focus();
+        });
+      }
+    }
   });
 }
 
