@@ -37,6 +37,12 @@ export function sanitizeDateKey(raw) {
   return s;
 }
 
+export const DEFAULT_OWNER_NAME = 'Bá Lộc';
+
+export function sanitizeOwnerName(raw) {
+  return clampStr(raw, 60, '').trim() || DEFAULT_OWNER_NAME;
+}
+
 export function normalizeThemeId(rawTheme, fallback = 'sand-moss') {
   if (rawTheme === 'warm-wood' || rawTheme === 'quiet-stone' || rawTheme === 'dark' || rawTheme === 'night') {
     return 'warm-wood';
@@ -321,6 +327,8 @@ export function createEmptyState() {
     autoNight: false,
     nightTheme: 'warm-wood',
     aiPrivacyStrict: true,
+    ownerName: DEFAULT_OWNER_NAME,
+    showWelcomeIntro: true,
     calendarEvents: [],
     pages: [
       {
@@ -387,6 +395,8 @@ export function sanitizeWorkspaceState(raw) {
     autoNight: Boolean(raw.autoNight),
     nightTheme,
     aiPrivacyStrict: raw.aiPrivacyStrict === undefined ? true : Boolean(raw.aiPrivacyStrict),
+    ownerName: sanitizeOwnerName(raw.ownerName),
+    showWelcomeIntro: raw.showWelcomeIntro === undefined ? true : Boolean(raw.showWelcomeIntro),
     calendarEvents: sanitizeCalendarEvents(raw.calendarEvents),
     pages
   };
