@@ -346,7 +346,8 @@ export function addCalendarEvent(rawEvent = {}) {
     gcalEventId: null,
     gcalNagEventId: null,
     gcalSyncedAt: null,
-    gcalNeedsStop: false
+    gcalNeedsStop: false,
+    updatedAt: Date.now()
   };
   const next = sanitizeWorkspaceState({
     ...state,
@@ -369,6 +370,7 @@ export function updateCalendarEvent(eventId, updaterOrPatch, options = {}) {
   const updated = typeof updaterOrPatch === 'function'
     ? (updaterOrPatch(current) || current)
     : { ...current, ...(updaterOrPatch || {}) };
+  updated.updatedAt = Date.now();
 
   const nextEvents = list.map((e, i) => (i === idx ? updated : e));
   const next = sanitizeWorkspaceState({ ...state, calendarEvents: nextEvents });
@@ -390,7 +392,8 @@ export function toggleCalendarEventDone(eventId, forceDone) {
       ...ev,
       done: nextDone,
       completedAt: nextDone ? Date.now() : null,
-      gcalNeedsStop: nextDone ? hasGcal : false
+      gcalNeedsStop: nextDone ? hasGcal : false,
+      updatedAt: Date.now()
     }),
     { recordUndo: true, render: true, reason: 'toggle-calendar-event' }
   );

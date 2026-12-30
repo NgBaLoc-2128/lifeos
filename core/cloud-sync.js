@@ -1,4 +1,9 @@
-/* LifeOS Zero-Knowledge E2EE Cross-Device Sync */
+/* LifeOS Zero-Touch Automatic Cross-Device Sync (AES-GCM-256 + Smart Merge)
+ * - Default mode ('auto'): sign in with Google once per device; syncs & merges automatically
+ *   in real time with no passphrase prompts using an account-bound AES-256 key.
+ * - Optional advanced mode ('custom'): user may set a separate Zero-Knowledge passphrase
+ *   (optionally remembered on trusted personal devices, wiped on sign-out/lock).
+ */
 import {
   GoogleAuthProvider,
   deleteDoc,
@@ -18,7 +23,9 @@ import {
 import {
   CLOUD_MIN_PASS_LEN,
   decryptCloudVault,
+  deriveAutoSyncSecret,
   encryptCloudVault,
+  mergeWorkspaceStates,
   sanitizeWorkspaceState
 } from './security.js';
 import {
@@ -31,7 +38,10 @@ import { clearAccessToken } from './google-calendar.js';
 
 const DEVICE_ID_KEY = 'lifeos.sync.device.v1';
 const SESSION_PASS_KEY = 'lifeos.sync.pass.v1';
-const PUSH_DEBOUNCE_MS = 750;
+const REMEMBERED_PASS_KEY = 'lifeos.sync.remembered.v1';
+const SYNC_META_KEY = 'lifeos.sync.meta.v1';
+const PUSH_DEBOUNCE_MS = 450;
+const MAX_COLLISION_RETRIES = 2;
 const IGNORED_SYNC_REASONS = new Set(['filter', 'select-page', 'sidebar']);
 
 export const OperationType = Object.freeze({
@@ -53,15 +63,18 @@ let configAvailable = false;
 let unsubAuth = null;
 let unsubVault = null;
 let unsubStore = null;
+let lifecycleBound = false;
 
 let currentUser = null;
 let sessionPassphrase = '';
+let syncMode = 'auto'; // 'auto' | 'custom'
 let cloudVaultExists = false;
 let cloudVaultDoc = null;
 let lastCloudRevision = 0;
 let lastAppliedRevision = 0;
 let firstSnapHandled = false;
 let hasReceivedInitialSnap = false;
+let localDirty = false;
 
 let syncStatus = 'idle'; // idle | unavailable | signed-out | locked | syncing | synced | error | offline
 let lastError = '';
@@ -122,6 +135,51 @@ function getOrCreateDeviceId() {
 
 const deviceId = getOrCreateDeviceId();
 
+function readSyncMeta(ownerId) {
+  try {
+    const raw = localStorage.getItem(SYNC_META_KEY);
+    if (!raw) return { ownerId: ownerId || '', lastSyncedRevision: 0, localDirty: false };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      return { ownerId: ownerId || '', lastSyncedRevision: 0, localDirty: false };
+    }
+    if (ownerId && parsed.ownerId && parsed.ownerId !== ownerId) {
+      return { ownerId, lastSyncedRevision: 0, localDirty: hasUserContent(getState()) };
+    }
+    return {
+      ownerId: parsed.ownerId || ownerId || '',
+      lastSyncedRevision: Number(parsed.lastSyncedRevision) || 0,
+      localDirty: Boolean(parsed.localDirty)
+    };
+  } catch {
+    return { ownerId: ownerId || '', lastSyncedRevision: 0, localDirty: false };
+  }
+}
+
+function writeSyncMeta(patch = {}) {
+  try {
+    const ownerId = patch.ownerId !== undefined ? patch.ownerId : (currentUser?.uid || '');
+    const rev = patch.lastSyncedRevision !== undefined ? patch.lastSyncedRevision : lastAppliedRevision;
+    const dirty = patch.localDirty !== undefined ? Boolean(patch.localDirty) : localDirty;
+    if (!ownerId) {
+      localStorage.removeItem(SYNC_META_KEY);
+      return;
+    }
+    localStorage.setItem(SYNC_META_KEY, JSON.stringify({
+      ownerId,
+      lastSyncedRevision: Number(rev) || 0,
+      localDirty: dirty
+    }));
+  } catch {}
+}
+
+function clearSyncMeta() {
+  localDirty = false;
+  try {
+    localStorage.removeItem(SYNC_META_KEY);
+  } catch {}
+}
+
 function readSessionPassphrase() {
   try {
     return sessionStorage.getItem(SESSION_PASS_KEY) || '';
@@ -138,8 +196,38 @@ function writeSessionPassphrase(pass) {
   } catch {}
 }
 
-function clearSessionPassphrase() {
+function readRememberedPassphrase(ownerId) {
+  if (!ownerId) return '';
+  try {
+    const raw = localStorage.getItem(REMEMBERED_PASS_KEY);
+    if (!raw) return '';
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.ownerId === ownerId && typeof parsed.pass === 'string' && parsed.pass.length >= CLOUD_MIN_PASS_LEN) {
+      return parsed.pass;
+    }
+  } catch {}
+  return '';
+}
+
+function writeRememberedPassphrase(ownerId, pass) {
+  try {
+    if (ownerId && pass) {
+      localStorage.setItem(REMEMBERED_PASS_KEY, JSON.stringify({ ownerId, pass }));
+    } else {
+      localStorage.removeItem(REMEMBERED_PASS_KEY);
+    }
+  } catch {}
+}
+
+function clearRememberedPassphrase() {
+  try {
+    localStorage.removeItem(REMEMBERED_PASS_KEY);
+  } catch {}
+}
+
+function clearAllPassphrases() {
   writeSessionPassphrase('');
+  clearRememberedPassphrase();
 }
 
 function emitSync() {
@@ -157,6 +245,7 @@ export function getSyncSnapshot() {
   return {
     configAvailable,
     status: syncStatus,
+    syncMode,
     user: currentUser
       ? {
           uid: currentUser.uid,
@@ -232,15 +321,104 @@ function formatFriendlyError(err) {
     return 'Không có quyền truy cập bản đồng bộ này. Hãy thử đăng xuất rồi đăng nhập lại.';
   }
   if (code === 'unavailable' || msg.toLowerCase().includes('offline')) {
-    return 'Đang mất kết nối mạng. Dữ liệu vẫn an toàn trên máy và sẽ đồng bộ lại khi có mạng.';
+    return 'Đang mất kết nối mạng. Dữ liệu vẫn an toàn trên máy và sẽ tự đồng bộ lại khi có mạng.';
   }
   if (code === 'resource-exhausted') {
     return 'Đã chạm hạn mức đồng bộ miễn phí trong ngày. Vui lòng thử lại sau.';
   }
   if (code === 'failed-precondition') {
-    return 'Bản đồng bộ vừa thay đổi trên thiết bị khác. Hãy bấm "Đồng bộ ngay".';
+    return 'Bản đồng bộ vừa thay đổi trên thiết bị khác. Đang tự động hợp nhất...';
   }
   return msg || 'Không thể đồng bộ lúc này.';
+}
+
+async function tryDecryptWithCandidates(data, uid) {
+  const autoSecret = deriveAutoSyncSecret(uid);
+  const candidates = [];
+  const seen = new Set();
+  const pushCandidate = (pass, mode) => {
+    if (pass && !seen.has(pass)) {
+      seen.add(pass);
+      candidates.push({ pass, mode });
+    }
+  };
+
+  pushCandidate(sessionPassphrase, sessionPassphrase === autoSecret ? 'auto' : 'custom');
+  const sess = readSessionPassphrase();
+  pushCandidate(sess, sess === autoSecret ? 'auto' : 'custom');
+  const rem = readRememberedPassphrase(uid);
+  pushCandidate(rem, rem === autoSecret ? 'auto' : 'custom');
+  pushCandidate(autoSecret, 'auto');
+
+  for (const c of candidates) {
+    try {
+      const decrypted = await decryptCloudVault(data, c.pass, uid);
+      return { decrypted, pass: c.pass, mode: c.mode };
+    } catch {}
+  }
+  return null;
+}
+
+async function applyCloudWithSmartMerge(decrypted, incomingRev, sourceDeviceId, notifyToast = false) {
+  const localState = getState();
+  const localJson = canonicalJson(localState);
+  const cloudJson = canonicalJson(decrypted);
+  const localHas = hasUserContent(localState);
+  const cloudHas = hasUserContent(decrypted);
+
+  lastAppliedRevision = incomingRev;
+
+  if (localJson === cloudJson) {
+    localDirty = false;
+    writeSyncMeta({ lastSyncedRevision: incomingRev, localDirty: false });
+    lastSyncedAt = Date.now();
+    syncStatus = 'synced';
+    lastError = '';
+    emitSync();
+    return;
+  }
+
+  // Remote is authoritative when local has no un-synced edits or is empty
+  if (!localDirty || !localHas) {
+    if (cloudHas || !localHas) {
+      replaceWorkspace(decrypted, { recordUndo: false, source: 'cloud', reason: 'cloud-sync' });
+      localDirty = false;
+      writeSyncMeta({ lastSyncedRevision: incomingRev, localDirty: false });
+      lastSyncedAt = Date.now();
+      syncStatus = 'synced';
+      lastError = '';
+      emitSync();
+      if (notifyToast && sourceDeviceId !== deviceId && typeof onRemoteApplied === 'function' && Date.now() - lastRemoteToastAt > 4000) {
+        lastRemoteToastAt = Date.now();
+        onRemoteApplied();
+      }
+      return;
+    }
+  }
+
+  // Both devices changed: smart conflict-free merge and push unified result back!
+  const merged = mergeWorkspaceStates(localState, decrypted);
+  const mergedJson = canonicalJson(merged);
+  if (mergedJson !== localJson) {
+    replaceWorkspace(merged, { recordUndo: false, source: 'cloud', reason: 'cloud-sync' });
+    if (notifyToast && sourceDeviceId !== deviceId && typeof onRemoteApplied === 'function' && Date.now() - lastRemoteToastAt > 4000) {
+      lastRemoteToastAt = Date.now();
+      onRemoteApplied();
+    }
+  }
+
+  if (mergedJson === cloudJson) {
+    localDirty = false;
+    writeSyncMeta({ lastSyncedRevision: incomingRev, localDirty: false });
+    lastSyncedAt = Date.now();
+    syncStatus = 'synced';
+    lastError = '';
+    emitSync();
+  } else {
+    localDirty = true;
+    writeSyncMeta({ lastSyncedRevision: incomingRev, localDirty: true });
+    await pushCurrentState(false);
+  }
 }
 
 async function handleIncomingSnapshot(user, snap) {
@@ -252,16 +430,14 @@ async function handleIncomingSnapshot(user, snap) {
     lastAppliedRevision = 0;
     firstSnapHandled = true;
 
-    if (sessionPassphrase) {
-      // Unlocked session exists but remote vault was deleted or not yet created
-      syncStatus = 'locked';
-      clearSessionPassphrase();
-      lastError = 'Chưa tìm thấy bản sao trên đám mây. Hãy tạo khóa đồng bộ để bắt đầu.';
-    } else {
-      syncStatus = 'locked';
-      lastError = '';
-    }
-    emitSync();
+    // Zero-touch automatic vault creation using account-bound AES-256 key
+    const autoSecret = deriveAutoSyncSecret(user.uid);
+    sessionPassphrase = autoSecret;
+    writeSessionPassphrase(autoSecret);
+    syncMode = 'auto';
+    localDirty = true;
+    writeSyncMeta({ ownerId: user.uid, lastSyncedRevision: 0, localDirty: true });
+    await pushCurrentState(false);
     return;
   }
 
@@ -271,77 +447,58 @@ async function handleIncomingSnapshot(user, snap) {
   const incomingRev = Number(data?.revision) || 0;
   lastCloudRevision = Math.max(lastCloudRevision, incomingRev);
 
-  const savedPass = sessionPassphrase || readSessionPassphrase();
-  if (!savedPass) {
-    syncStatus = 'locked';
-    firstSnapHandled = true;
-    emitSync();
-    return;
-  }
-
-  // First snapshot after reload when passphrase is held in sessionStorage
   if (!firstSnapHandled) {
     firstSnapHandled = true;
-    try {
-      const decrypted = await decryptCloudVault(data, savedPass, user.uid);
-      const localJson = canonicalJson(getState());
-      const cloudJson = canonicalJson(decrypted);
-      if (localJson !== cloudJson && hasUserContent(getState()) && hasUserContent(decrypted)) {
-        // Keep locked so user can resolve conflict safely without silently overwriting edits
-        clearSessionPassphrase();
-        syncStatus = 'locked';
-        lastError = 'Có khác biệt giữa bản trên máy này và đám mây. Vui lòng mở khóa để chọn bản giữ lại.';
-        emitSync();
-        return;
-      }
-      sessionPassphrase = savedPass;
-      if (!hasUserContent(getState()) && hasUserContent(decrypted)) {
-        replaceWorkspace(decrypted, { recordUndo: false, source: 'cloud', reason: 'cloud-sync' });
-      }
-      lastAppliedRevision = incomingRev;
-      lastSyncedAt = Date.now();
-      syncStatus = 'synced';
+    const match = await tryDecryptWithCandidates(data, user.uid);
+    if (!match) {
+      // Cloud vault uses a custom Zero-Knowledge passphrase not yet remembered on this device
+      clearAllPassphrases();
+      syncMode = 'custom';
+      syncStatus = 'locked';
       lastError = '';
       emitSync();
       return;
-    } catch {
-      clearSessionPassphrase();
-      syncStatus = 'locked';
-      lastError = 'Khóa đồng bộ đã thay đổi trên thiết bị khác. Vui lòng nhập khóa mới.';
-      emitSync();
-      return;
     }
+
+    sessionPassphrase = match.pass;
+    writeSessionPassphrase(match.pass);
+    syncMode = match.mode;
+    const meta = readSyncMeta(user.uid);
+    localDirty = Boolean(meta.localDirty || (hasUserContent(getState()) && meta.lastSyncedRevision === 0));
+    await applyCloudWithSmartMerge(match.decrypted, incomingRev, data.deviceId, false);
+    return;
   }
 
-  // Subsequent realtime updates from another device
   if (!sessionPassphrase) {
     syncStatus = 'locked';
     emitSync();
     return;
   }
 
-  if (data.deviceId === deviceId || incomingRev <= lastAppliedRevision) {
+  if (data.deviceId === deviceId && incomingRev <= lastAppliedRevision) {
+    return;
+  }
+
+  if (incomingRev <= lastAppliedRevision) {
     return;
   }
 
   try {
     const decrypted = await decryptCloudVault(data, sessionPassphrase, user.uid);
-    lastAppliedRevision = incomingRev;
-    if (canonicalJson(decrypted) !== canonicalJson(getState())) {
-      replaceWorkspace(decrypted, { recordUndo: false, source: 'cloud', reason: 'cloud-sync' });
-      if (typeof onRemoteApplied === 'function' && Date.now() - lastRemoteToastAt > 4000) {
-        lastRemoteToastAt = Date.now();
-        onRemoteApplied();
-      }
-    }
-    lastSyncedAt = Date.now();
-    syncStatus = 'synced';
-    lastError = '';
-    emitSync();
+    await applyCloudWithSmartMerge(decrypted, incomingRev, data.deviceId, true);
   } catch {
-    clearSessionPassphrase();
+    const fallback = await tryDecryptWithCandidates(data, user.uid);
+    if (fallback) {
+      sessionPassphrase = fallback.pass;
+      writeSessionPassphrase(fallback.pass);
+      syncMode = fallback.mode;
+      await applyCloudWithSmartMerge(fallback.decrypted, incomingRev, data.deviceId, true);
+      return;
+    }
+    clearAllPassphrases();
+    syncMode = 'custom';
     syncStatus = 'locked';
-    lastError = 'Khóa đồng bộ trên thiết bị khác đã đổi. Hãy nhập khóa mới để tiếp tục đồng bộ.';
+    lastError = 'Khóa đồng bộ trên thiết bị khác đã đổi. Hãy nhập khóa mới để tiếp tục tự động đồng bộ.';
     emitSync();
   }
 }
@@ -357,7 +514,7 @@ function attachVaultListener(user) {
     ref,
     (snap) => {
       handleIncomingSnapshot(user, snap).catch((err) => {
-        syncStatus = 'error';
+        syncStatus = navigator.onLine === false ? 'offline' : 'error';
         lastError = formatFriendlyError(err);
         emitSync();
       });
@@ -375,15 +532,15 @@ function attachVaultListener(user) {
   );
 }
 
-async function pushCurrentState(forceFetchLatest = false) {
+async function pushCurrentState(forceFetchLatest = false, retryCount = 0) {
   if (!currentUser || !sessionPassphrase || !db) return;
-  if (isPushing) {
+  if (isPushing && retryCount === 0) {
     pendingPush = true;
     return;
   }
 
   isPushing = true;
-  pendingPush = false;
+  if (retryCount === 0) pendingPush = false;
   syncStatus = 'syncing';
   lastError = '';
   emitSync();
@@ -426,6 +583,28 @@ async function pushCurrentState(forceFetchLatest = false) {
           updatedAt: serverTimestamp()
         });
       } catch (err) {
+        if (err?.code === 'permission-denied' && retryCount < MAX_COLLISION_RETRIES) {
+          // Another device created the vault simultaneously -> fetch, merge, and retry automatically
+          isPushing = false;
+          const latestSnap = await getDoc(ref);
+          if (latestSnap.exists()) {
+            const latestData = latestSnap.data();
+            cloudVaultExists = true;
+            cloudVaultDoc = latestData;
+            lastCloudRevision = Number(latestData?.revision) || 0;
+            const match = await tryDecryptWithCandidates(latestData, uid);
+            if (match) {
+              sessionPassphrase = match.pass;
+              writeSessionPassphrase(match.pass);
+              syncMode = match.mode;
+              const merged = mergeWorkspaceStates(getState(), match.decrypted);
+              if (canonicalJson(merged) !== canonicalJson(getState())) {
+                replaceWorkspace(merged, { recordUndo: false, source: 'cloud', reason: 'cloud-sync' });
+              }
+              return await pushCurrentState(false, retryCount + 1);
+            }
+          }
+        }
         if (err?.code === 'permission-denied') {
           handleFirestoreError(err, OperationType.CREATE, path);
         }
@@ -444,6 +623,28 @@ async function pushCurrentState(forceFetchLatest = false) {
           updatedAt: serverTimestamp()
         });
       } catch (err) {
+        const isCollision = err?.code === 'permission-denied' || err?.code === 'failed-precondition';
+        if (isCollision && retryCount < MAX_COLLISION_RETRIES) {
+          isPushing = false;
+          const latestSnap = await getDoc(ref);
+          if (latestSnap.exists()) {
+            const latestData = latestSnap.data();
+            cloudVaultExists = true;
+            cloudVaultDoc = latestData;
+            const latestRev = Number(latestData?.revision) || 0;
+            if (latestRev > lastCloudRevision) {
+              lastCloudRevision = latestRev;
+              const match = await tryDecryptWithCandidates(latestData, uid);
+              if (match) {
+                const merged = mergeWorkspaceStates(getState(), match.decrypted);
+                if (canonicalJson(merged) !== canonicalJson(getState())) {
+                  replaceWorkspace(merged, { recordUndo: false, source: 'cloud', reason: 'cloud-sync' });
+                }
+                return await pushCurrentState(false, retryCount + 1);
+              }
+            }
+          }
+        }
         if (err?.code === 'permission-denied') {
           handleFirestoreError(err, OperationType.UPDATE, path);
         }
@@ -460,6 +661,8 @@ async function pushCurrentState(forceFetchLatest = false) {
       deviceId,
       revision: lastCloudRevision
     };
+    localDirty = false;
+    writeSyncMeta({ ownerId: uid, lastSyncedRevision: lastAppliedRevision, localDirty: false });
     lastSyncedAt = Date.now();
     syncStatus = 'synced';
     lastError = '';
@@ -483,6 +686,45 @@ function schedulePush() {
     pushTimer = null;
     pushCurrentState(false);
   }, PUSH_DEBOUNCE_MS);
+}
+
+function flushPendingPush() {
+  if (!currentUser || !sessionPassphrase || syncStatus === 'locked') return;
+  if (pushTimer) {
+    clearPushTimer();
+    pushCurrentState(false);
+  } else if (localDirty) {
+    pushCurrentState(false);
+  }
+}
+
+function bindLifecycleAutoSync() {
+  if (lifecycleBound || typeof window === 'undefined') return;
+  lifecycleBound = true;
+
+  window.addEventListener('online', () => {
+    if (currentUser && sessionPassphrase && syncStatus !== 'locked') {
+      syncNow().catch(() => {});
+    }
+  });
+  window.addEventListener('offline', () => {
+    if (currentUser && sessionPassphrase) {
+      syncStatus = 'offline';
+      emitSync();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    flushPendingPush();
+  });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingPush();
+      } else if (document.visibilityState === 'visible' && currentUser && sessionPassphrase && syncStatus !== 'locked') {
+        syncNow().catch(() => {});
+      }
+    });
+  }
 }
 
 export async function initCloudSync(options = {}) {
@@ -530,23 +772,15 @@ export async function initCloudSync(options = {}) {
       unsubStore = subscribeStore((_st, meta = {}) => {
         if (meta.source === 'cloud') return;
         if (IGNORED_SYNC_REASONS.has(meta.reason)) return;
+        if (currentUser) {
+          localDirty = true;
+          writeSyncMeta({ ownerId: currentUser.uid, localDirty: true });
+        }
         schedulePush();
       });
     }
 
-    if (typeof window !== 'undefined') {
-      window.addEventListener('online', () => {
-        if (currentUser && sessionPassphrase && syncStatus === 'offline') {
-          pushCurrentState(true);
-        }
-      });
-      window.addEventListener('offline', () => {
-        if (currentUser && sessionPassphrase) {
-          syncStatus = 'offline';
-          emitSync();
-        }
-      });
-    }
+    bindLifecycleAutoSync();
 
     if (unsubAuth) unsubAuth();
     unsubAuth = onAuthStateChanged(auth, (user) => {
@@ -562,15 +796,20 @@ export async function initCloudSync(options = {}) {
       lastError = '';
 
       if (!currentUser) {
-        clearSessionPassphrase();
+        clearAllPassphrases();
+        clearSyncMeta();
         clearAccessToken();
+        syncMode = 'auto';
         syncStatus = 'signed-out';
         emitSync();
         return;
       }
 
+      const meta = readSyncMeta(currentUser.uid);
+      lastAppliedRevision = meta.lastSyncedRevision;
+      localDirty = meta.localDirty;
       needsStandaloneBrowser = false;
-      syncStatus = 'locked';
+      syncStatus = 'syncing';
       emitSync();
       attachVaultListener(currentUser);
     });
@@ -587,7 +826,6 @@ export async function signInWithGoogle() {
     throw new Error('Tính năng đồng bộ chưa được cấu hình trên phiên bản này.');
   }
 
-  // Firebase Auth pre-authorizes localhost, not 127.0.0.1
   const currentUrl = new URL(window.location.href);
   if (currentUrl.hostname === '127.0.0.1') {
     currentUrl.hostname = 'localhost';
@@ -643,7 +881,7 @@ export async function signInWithGoogle() {
   }
 }
 
-export async function unlockAndEnableSync(passphrase, conflictStrategy = 'auto') {
+export async function unlockAndEnableSync(passphrase, conflictStrategy = 'merge', rememberOnDevice = true) {
   if (!currentUser || !db) {
     throw new Error('Vui lòng đăng nhập bằng Google trước.');
   }
@@ -655,7 +893,6 @@ export async function unlockAndEnableSync(passphrase, conflictStrategy = 'auto')
   const path = `vaults/${uid}`;
   const ref = doc(db, 'vaults', uid);
 
-  // Always check authoritative state on unlock before deciding create vs pull vs push
   try {
     const snap = await getDoc(ref);
     hasReceivedInitialSnap = true;
@@ -675,9 +912,16 @@ export async function unlockAndEnableSync(passphrase, conflictStrategy = 'auto')
     throw new Error(formatFriendlyError(err));
   }
 
+  const autoSecret = deriveAutoSyncSecret(uid);
+  const mode = passphrase === autoSecret ? 'auto' : 'custom';
+
   if (!cloudVaultExists) {
     writeSessionPassphrase(passphrase);
+    if (rememberOnDevice && mode === 'custom') writeRememberedPassphrase(uid, passphrase);
+    else clearRememberedPassphrase();
+    syncMode = mode;
     firstSnapHandled = true;
+    localDirty = true;
     await pushCurrentState(false);
     if (syncStatus === 'error' || syncStatus === 'offline') {
       throw new Error(lastError || 'Không thể tạo bản đồng bộ.');
@@ -685,7 +929,6 @@ export async function unlockAndEnableSync(passphrase, conflictStrategy = 'auto')
     return { status: 'created' };
   }
 
-  // Decrypt first — wrong passphrase throws BEFORE touching cloud or local state
   const cloudState = await decryptCloudVault(cloudVaultDoc, passphrase, uid);
   const localState = getState();
   const localHas = hasUserContent(localState);
@@ -701,9 +944,13 @@ export async function unlockAndEnableSync(passphrase, conflictStrategy = 'auto')
   }
 
   writeSessionPassphrase(passphrase);
+  if (rememberOnDevice && mode === 'custom') writeRememberedPassphrase(uid, passphrase);
+  else clearRememberedPassphrase();
+  syncMode = mode;
   firstSnapHandled = true;
 
   if (conflictStrategy === 'push' || (conflictStrategy === 'auto' && localHas && !cloudHas)) {
+    localDirty = true;
     await pushCurrentState(false);
     if (syncStatus === 'error' || syncStatus === 'offline') {
       throw new Error(lastError || 'Không thể cập nhật lên đám mây.');
@@ -711,10 +958,23 @@ export async function unlockAndEnableSync(passphrase, conflictStrategy = 'auto')
     return { status: 'pushed' };
   }
 
-  if (!same) {
+  if (conflictStrategy === 'merge' && localHas && cloudHas && !same) {
+    const merged = mergeWorkspaceStates(localState, cloudState);
+    if (canonicalJson(merged) !== canonicalJson(localState)) {
+      replaceWorkspace(merged, { recordUndo: false, source: 'cloud', reason: 'cloud-sync' });
+    }
+    if (canonicalJson(merged) !== canonicalJson(cloudState)) {
+      localDirty = true;
+      await pushCurrentState(false);
+      return { status: 'merged' };
+    }
+  } else if (!same) {
     replaceWorkspace(cloudState, { recordUndo: false, source: 'cloud', reason: 'cloud-sync' });
   }
+
   lastAppliedRevision = lastCloudRevision;
+  localDirty = false;
+  writeSyncMeta({ ownerId: uid, lastSyncedRevision: lastAppliedRevision, localDirty: false });
   lastSyncedAt = Date.now();
   syncStatus = 'synced';
   lastError = '';
@@ -741,14 +1001,13 @@ export async function syncNow() {
       cloudVaultDoc = data;
       const rev = Number(data?.revision) || 0;
       lastCloudRevision = Math.max(lastCloudRevision, rev);
-      if (data.deviceId !== deviceId && rev > lastAppliedRevision) {
-        const decrypted = await decryptCloudVault(data, sessionPassphrase, uid);
-        lastAppliedRevision = rev;
-        if (canonicalJson(decrypted) !== canonicalJson(getState())) {
-          replaceWorkspace(decrypted, { recordUndo: false, source: 'cloud', reason: 'cloud-sync' });
-          lastSyncedAt = Date.now();
-          syncStatus = 'synced';
-          emitSync();
+      if (rev > lastAppliedRevision) {
+        const match = await tryDecryptWithCandidates(data, uid);
+        if (match) {
+          sessionPassphrase = match.pass;
+          writeSessionPassphrase(match.pass);
+          syncMode = match.mode;
+          await applyCloudWithSmartMerge(match.decrypted, rev, data.deviceId, true);
           return { action: 'pulled' };
         }
       }
@@ -756,6 +1015,7 @@ export async function syncNow() {
       cloudVaultExists = false;
       cloudVaultDoc = null;
       lastCloudRevision = 0;
+      localDirty = true;
     }
   } catch (err) {
     if (err?.code === 'permission-denied') {
@@ -769,33 +1029,63 @@ export async function syncNow() {
     throw new Error(lastError);
   }
 
-  await pushCurrentState(false);
-  return { action: 'pushed' };
+  if (localDirty || !cloudVaultExists) {
+    await pushCurrentState(false);
+    return { action: 'pushed' };
+  }
+
+  lastSyncedAt = Date.now();
+  syncStatus = 'synced';
+  emitSync();
+  return { action: 'noop' };
 }
 
-export async function changeSyncPassphrase(oldPassphrase, newPassphrase) {
+export async function changeSyncPassphrase(oldPassphrase, newPassphrase, rememberOnDevice = true) {
   if (!currentUser || !db) {
     throw new Error('Vui lòng đăng nhập trước.');
   }
   if (typeof newPassphrase !== 'string' || newPassphrase.length < CLOUD_MIN_PASS_LEN) {
     throw new Error(`Khóa đồng bộ mới cần tối thiểu ${CLOUD_MIN_PASS_LEN} ký tự.`);
   }
+  const verifyPass = syncMode === 'auto' ? (sessionPassphrase || deriveAutoSyncSecret(currentUser.uid)) : oldPassphrase;
   if (cloudVaultExists && cloudVaultDoc) {
-    await decryptCloudVault(cloudVaultDoc, oldPassphrase, currentUser.uid);
+    await decryptCloudVault(cloudVaultDoc, verifyPass, currentUser.uid);
   }
-  const previous = sessionPassphrase;
+  const prevPass = sessionPassphrase;
+  const prevMode = syncMode;
+  const nextMode = newPassphrase === deriveAutoSyncSecret(currentUser.uid) ? 'auto' : 'custom';
   writeSessionPassphrase(newPassphrase);
+  syncMode = nextMode;
   await pushCurrentState(true);
   if (syncStatus === 'error' || syncStatus === 'offline') {
-    writeSessionPassphrase(previous);
+    writeSessionPassphrase(prevPass);
+    syncMode = prevMode;
     throw new Error(lastError || 'Không thể đổi khóa đồng bộ.');
   }
+  if (rememberOnDevice && nextMode === 'custom') {
+    writeRememberedPassphrase(currentUser.uid, newPassphrase);
+  } else {
+    clearRememberedPassphrase();
+  }
+  emitSync();
   return true;
+}
+
+export async function switchToAutoSync(currentCustomPassphrase = '') {
+  if (!currentUser || !db) {
+    throw new Error('Vui lòng đăng nhập trước.');
+  }
+  const verifyPass = sessionPassphrase || currentCustomPassphrase;
+  if (!verifyPass) {
+    throw new Error('Vui lòng nhập khóa hiện tại trước.');
+  }
+  const autoSecret = deriveAutoSyncSecret(currentUser.uid);
+  return changeSyncPassphrase(verifyPass, autoSecret, false);
 }
 
 export function lockCloudSession() {
   clearPushTimer();
-  clearSessionPassphrase();
+  clearAllPassphrases();
   if (currentUser) {
     syncStatus = 'locked';
     lastError = '';
@@ -806,7 +1096,8 @@ export function lockCloudSession() {
 export async function signOutCloud() {
   clearPushTimer();
   detachVaultListener();
-  clearSessionPassphrase();
+  clearAllPassphrases();
+  clearSyncMeta();
   clearAccessToken();
   if (auth) {
     try {
@@ -814,6 +1105,7 @@ export async function signOutCloud() {
     } catch {}
   }
   currentUser = null;
+  syncMode = 'auto';
   cloudVaultExists = false;
   cloudVaultDoc = null;
   lastCloudRevision = 0;
@@ -845,7 +1137,9 @@ export async function deleteCloudVault() {
   lastCloudRevision = 0;
   lastAppliedRevision = 0;
   lastSyncedAt = null;
-  clearSessionPassphrase();
+  clearAllPassphrases();
+  clearSyncMeta();
+  syncMode = 'auto';
   syncStatus = 'locked';
   lastError = '';
   emitSync();
