@@ -323,6 +323,12 @@ export function toggleCalendarCollapsed(force) {
   notify({ render: true, reason: 'calendar-toggle' });
 }
 
+export function toggleBoardCollapsed(force) {
+  const next = typeof force === 'boolean' ? force : !state.boardCollapsed;
+  state = { ...state, boardCollapsed: next };
+  notify({ render: true, reason: 'board-toggle' });
+}
+
 export function addCalendarEvent(rawEvent = {}) {
   const safeDate = sanitizeDateKey(rawEvent.date);
   const title = typeof rawEvent.title === 'string' ? rawEvent.title.trim().slice(0, 200) : '';

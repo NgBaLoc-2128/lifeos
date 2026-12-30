@@ -1,9 +1,11 @@
-const CACHE_NAME = 'lifeos-shell-v9';
+const CACHE_NAME = 'lifeos-shell-v10';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
   './assets/icon.svg',
+  './assets/note-board-day.jpg',
+  './assets/note-board-night.jpg',
   './core/theme.css',
   './core/motion.css',
   './core/security.js',
@@ -11,6 +13,7 @@ const APP_SHELL = [
   './core/storage.js',
   './core/welcome-intro.js',
   './core/calendar-widget.js',
+  './core/note-board.js',
   './core/cloud-sync.js',
   './core/app.js',
   './vendor/firebase-sdk.js',
