@@ -1,0 +1,100 @@
+{
+  "entities": {
+    "EncryptedVault": {
+      "title": "Encrypted Workspace Vault",
+      "description": "Zero-knowledge client-side encrypted (AES-GCM-256 + PBKDF2-SHA256) workspace snapshot owned by a single authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the vault owner (matches document ID {userId}; immutable).",
+          "maxLength": 128
+        },
+        "format": {
+          "type": "string",
+          "description": "Vault envelope format identifier.",
+          "maxLength": 32,
+          "pattern": "^lifeos-e2ee-v1$"
+        },
+        "version": {
+          "type": "integer",
+          "description": "Workspace schema version stored inside the ciphertext envelope."
+        },
+        "cipher": {
+          "type": "string",
+          "description": "Authenticated symmetric encryption algorithm.",
+          "maxLength": 32,
+          "pattern": "^AES-GCM-256$"
+        },
+        "kdf": {
+          "type": "string",
+          "description": "Key derivation function used to derive the AES key from the user's sync passphrase.",
+          "maxLength": 32,
+          "pattern": "^PBKDF2-SHA256$"
+        },
+        "iterations": {
+          "type": "integer",
+          "description": "PBKDF2 iteration count (210000 to 1000000)."
+        },
+        "salt": {
+          "type": "string",
+          "description": "Base64-encoded random 16-byte PBKDF2 salt generated per write.",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9+/]+=*$"
+        },
+        "iv": {
+          "type": "string",
+          "description": "Base64-encoded random 12-byte AES-GCM initialization vector generated per write.",
+          "maxLength": 32,
+          "pattern": "^[A-Za-z0-9+/]+=*$"
+        },
+        "payload": {
+          "type": "string",
+          "description": "Base64-encoded AES-GCM-256 ciphertext + authentication tag (bound with AAD lifeos-e2ee-v1:{ownerId}).",
+          "maxLength": 700000
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Random opaque device identifier used to skip echoing a device's own writes.",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "revision": {
+          "type": "integer",
+          "description": "Monotonically increasing integer revision (starts at 1, increments by exactly 1 on each update)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the vault was first created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest encrypted write."
+        }
+      },
+      "required": [
+        "ownerId",
+        "format",
+        "version",
+        "cipher",
+        "kdf",
+        "iterations",
+        "salt",
+        "iv",
+        "payload",
+        "deviceId",
+        "revision",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/vaults/{userId}": {
+      "schema": "EncryptedVault",
+      "description": "Single encrypted workspace vault document per authenticated user. Private owner-only get/create/update/delete; list denied."
+    }
+  }
+}

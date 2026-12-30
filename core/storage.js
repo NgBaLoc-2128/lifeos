@@ -331,12 +331,26 @@ export function updateSettings(patch, options = {}) {
   notify({ render, reason: 'settings' });
 }
 
-export function replaceWorkspace(rawNewState) {
-  const snapshot = cloneState(state);
-  pushUndo(snapshot);
+export function hasUserContent(st = state) {
+  if (!st || typeof st !== 'object' || !Array.isArray(st.pages)) return false;
+  if (st.pages.length > 1) return true;
+  const home = st.pages[0];
+  if (!home) return false;
+  if (Array.isArray(home.blocks) && home.blocks.length > 0) return true;
+  if (home.title && home.title !== 'Trang hôm nay') return true;
+  if (home.icon && home.icon !== '◈') return true;
+  return false;
+}
+
+export function replaceWorkspace(rawNewState, options = {}) {
+  const { recordUndo = true, source = 'local', reason = 'replace' } = options;
+  if (recordUndo !== false) {
+    const snapshot = cloneState(state);
+    pushUndo(snapshot);
+  }
   state = sanitizeWorkspaceState(rawNewState);
   activeFilter = 'all';
-  notify({ render: true, reason: 'replace' });
+  notify({ render: true, reason, source });
   return state;
 }
 

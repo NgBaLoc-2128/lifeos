@@ -411,6 +411,112 @@ export async function decryptBackupData(envelope, passphrase) {
   }
 }
 
+export const CLOUD_VAULT_FORMAT = 'lifeos-e2ee-v1';
+export const CLOUD_MIN_PASS_LEN = 8;
+export const CLOUD_MAX_PAYLOAD_LEN = 700000;
+
+export async function encryptCloudVault(stateObj, passphrase, ownerUid) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Trình duyệt không hỗ trợ Web Crypto để mã hóa.');
+  }
+  if (typeof passphrase !== 'string' || passphrase.length < CLOUD_MIN_PASS_LEN) {
+    throw new Error(`Khóa đồng bộ cần tối thiểu ${CLOUD_MIN_PASS_LEN} ký tự.`);
+  }
+  if (typeof ownerUid !== 'string' || ownerUid.trim().length === 0 || ownerUid.length > 128) {
+    throw new Error('Thiếu mã định danh tài khoản hợp lệ để mã hóa.');
+  }
+
+  const sanitized = sanitizeWorkspaceState(stateObj);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const iterations = 210000;
+  const key = await deriveAesKey(passphrase, salt, iterations);
+  const enc = new TextEncoder();
+  const additionalData = enc.encode(`${CLOUD_VAULT_FORMAT}:${ownerUid}`);
+  const encoded = enc.encode(JSON.stringify(sanitized));
+  const cipherBuffer = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData },
+    key,
+    encoded
+  );
+  const payload = bytesToBase64(new Uint8Array(cipherBuffer));
+  if (payload.length > CLOUD_MAX_PAYLOAD_LEN) {
+    throw new Error('Dữ liệu vượt quá giới hạn đồng bộ đám mây (700 KB sau mã hóa). Hãy xóa bớt ghi chú quá dài hoặc sao lưu về máy.');
+  }
+
+  return {
+    format: CLOUD_VAULT_FORMAT,
+    version: 2,
+    cipher: 'AES-GCM-256',
+    kdf: 'PBKDF2-SHA256',
+    iterations,
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    payload
+  };
+}
+
+export async function decryptCloudVault(vaultDoc, passphrase, ownerUid) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Trình duyệt không hỗ trợ Web Crypto để giải mã.');
+  }
+  if (typeof passphrase !== 'string' || passphrase.length === 0) {
+    throw new Error('Vui lòng nhập khóa đồng bộ.');
+  }
+  if (typeof ownerUid !== 'string' || ownerUid.trim().length === 0 || ownerUid.length > 128) {
+    throw new Error('Thiếu mã định danh tài khoản hợp lệ để giải mã.');
+  }
+  if (
+    !vaultDoc ||
+    typeof vaultDoc !== 'object' ||
+    vaultDoc.format !== CLOUD_VAULT_FORMAT ||
+    vaultDoc.version !== 2 ||
+    vaultDoc.cipher !== 'AES-GCM-256' ||
+    vaultDoc.kdf !== 'PBKDF2-SHA256'
+  ) {
+    throw new Error('Định dạng bản sao đám mây không hợp lệ.');
+  }
+
+  const iterations = Number(vaultDoc.iterations);
+  if (!Number.isInteger(iterations) || iterations < 210000 || iterations > 1000000) {
+    throw new Error('Tham số mã hóa của bản sao đám mây không hợp lệ.');
+  }
+  if (
+    typeof vaultDoc.salt !== 'string' ||
+    typeof vaultDoc.iv !== 'string' ||
+    typeof vaultDoc.payload !== 'string' ||
+    vaultDoc.payload.length < 16 ||
+    vaultDoc.payload.length > CLOUD_MAX_PAYLOAD_LEN
+  ) {
+    throw new Error('Dữ liệu đám mây bị thiếu hoặc hỏng.');
+  }
+
+  let salt;
+  let iv;
+  let payload;
+  try {
+    salt = base64ToBytes(vaultDoc.salt);
+    iv = base64ToBytes(vaultDoc.iv);
+    payload = base64ToBytes(vaultDoc.payload);
+  } catch {
+    throw new Error('Dữ liệu đám mây bị hỏng.');
+  }
+
+  const key = await deriveAesKey(passphrase, salt, iterations);
+  const additionalData = new TextEncoder().encode(`${CLOUD_VAULT_FORMAT}:${ownerUid}`);
+  try {
+    const plainBuffer = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, additionalData },
+      key,
+      payload
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(plainBuffer));
+    return sanitizeWorkspaceState(parsed);
+  } catch {
+    throw new Error('Khóa đồng bộ không đúng hoặc dữ liệu đám mây bị hỏng.');
+  }
+}
+
 export async function wipeDeviceData() {
   try {
     const keysToRemove = [];
