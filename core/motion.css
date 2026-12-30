@@ -165,9 +165,9 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* Editorial Cinematic Welcome Intro Choreography */
+/* Minimal Opening Screen Choreography — Linear animation principle */
 .lo-shell {
-  transition: transform 500ms cubic-bezier(0.22, 1, 0.36, 1), filter 500ms ease;
+  transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1), filter 600ms ease;
 }
 
 .lo-shell.is-intro-behind {
@@ -175,164 +175,118 @@
   filter: blur(2px);
 }
 
-.lo-intro-bg-img {
-  transition: opacity 700ms ease;
+/* Copy blurs in first */
+.lo-intro-line-salute {
+  animation: lo-intro-blur-in 950ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
 }
 
-.lo-intro-media-parallax {
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+.lo-intro-line-name {
+  animation: lo-intro-blur-in 1050ms cubic-bezier(0.16, 1, 0.3, 1) 240ms both;
 }
 
-.lo-intro-media-inner {
-  animation: lo-intro-kenburns 26s ease-in-out infinite alternate;
+/* The large hand is heavy: long, slow, calm deceleration */
+.lo-intro-hand {
+  animation: lo-intro-hand-in 2600ms cubic-bezier(0.22, 1, 0.36, 1) 420ms both;
+  transition: translate 1300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.lo-intro-mark-svg {
-  animation: lo-intro-mark-spin 56s linear infinite;
+/* The tiny cursors are light: brisk, short, tightening into a wedge */
+.lo-intro-cursor {
+  animation: lo-intro-cursor-in 1050ms cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 600ms) both;
 }
 
-.lo-intro-ripple {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: lo-intro-ripple-pulse 8.5s ease-in-out infinite alternate;
+.lo-intro-cursor-svg {
+  animation: lo-intro-cursor-idle var(--idle, 3s) steps(2, jump-none) var(--idle-delay, 0s) infinite alternate;
 }
 
-.lo-intro-ripple-1 { animation-delay: 0s; }
-.lo-intro-ripple-2 { animation-delay: 1.2s; }
-.lo-intro-ripple-3 { animation-delay: 2.4s; }
-.lo-intro-ripple-4 { animation-delay: 3.6s; }
-
-.lo-intro-util {
-  animation: lo-fade-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.lo-intro-swarm {
+  transition: translate 460ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.lo-intro-nav {
-  animation: lo-intro-nav-in 580ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+/* Hovering the button: the light swarm leans in quickly, the heavy hand barely moves */
+.lo-intro:has(.lo-intro-cta:hover) .lo-intro-swarm,
+.lo-intro:has(.lo-intro-cta:focus-visible) .lo-intro-swarm {
+  translate: 2.6% 0;
 }
 
-.lo-intro-line-1 {
-  animation: lo-intro-line-reveal 720ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+.lo-intro:has(.lo-intro-cta:hover) .lo-intro-hand,
+.lo-intro:has(.lo-intro-cta:focus-visible) .lo-intro-hand {
+  translate: -0.8% 0;
 }
 
-.lo-intro-line-2 {
-  animation: lo-intro-line-reveal 720ms cubic-bezier(0.22, 1, 0.36, 1) 300ms both;
+/* The single button settles last */
+.lo-intro-cta {
+  animation: lo-intro-blur-in 850ms cubic-bezier(0.16, 1, 0.3, 1) 950ms both;
 }
 
-.lo-intro-tagline {
-  animation: lo-intro-rise 600ms cubic-bezier(0.22, 1, 0.36, 1) 420ms both;
-}
-
-.lo-intro-sub {
-  animation: lo-intro-rise 600ms cubic-bezier(0.22, 1, 0.36, 1) 520ms both;
-}
-
-.lo-intro-actions {
-  animation: lo-intro-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) 620ms both;
-}
-
-.lo-intro-monolith {
-  animation: lo-intro-rise 700ms cubic-bezier(0.22, 1, 0.36, 1) 480ms both;
-}
-
-.lo-intro-util-btn,
-.lo-intro-nav-link,
-.lo-intro-mode-btn,
-.lo-intro-nav-cta,
-.lo-intro-cta,
-.lo-intro-dock-btn {
-  transition:
-    background-color 220ms ease,
-    border-color 220ms ease,
-    color 220ms ease,
-    filter 200ms ease,
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 220ms ease;
-}
-
-.lo-intro-cta-arrow {
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.lo-intro-cta:hover .lo-intro-cta-arrow {
-  transform: translateX(4px);
-}
-
-.lo-intro-cta:active,
-.lo-intro-nav-cta:active {
-  transform: scale(0.97);
-}
-
+/* Leaving: the swarm touches the fingertip, everything dissolves */
 .lo-intro.is-leaving {
-  animation: lo-intro-curtain-exit 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   pointer-events: none;
+  animation: lo-intro-dissolve 720ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
-@keyframes lo-intro-kenburns {
-  from { transform: scale(1.03) translate3d(-0.6%, -0.4%, 0); }
-  to { transform: scale(1.1) translate3d(0.8%, 0.6%, 0); }
+.lo-intro.is-leaving .lo-intro-swarm {
+  translate: 3.6% 0;
+  transition-duration: 320ms;
 }
 
-@keyframes lo-intro-mark-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+.lo-intro.is-leaving .lo-intro-line-salute,
+.lo-intro.is-leaving .lo-intro-line-name,
+.lo-intro.is-leaving .lo-intro-cta {
+  animation: lo-intro-blur-out 520ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
-@keyframes lo-intro-ripple-pulse {
-  from {
-    opacity: 0.45;
-    transform: scale(0.96);
-  }
-  to {
-    opacity: 0.95;
-    transform: scale(1.045);
-  }
+.lo-intro.is-leaving .lo-intro-hand {
+  animation: lo-intro-blur-out 700ms cubic-bezier(0.4, 0, 0.2, 1) 80ms both;
 }
 
-@keyframes lo-intro-nav-in {
-  from {
-    opacity: 0;
-    transform: translateY(-10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+@keyframes lo-intro-blur-in {
+  from { opacity: 0; filter: blur(14px); transform: translateY(6px); }
+  to { opacity: 1; filter: none; transform: none; }
 }
 
-@keyframes lo-intro-line-reveal {
-  from {
-    opacity: 0;
-    transform: translateY(105%);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+@keyframes lo-intro-blur-out {
+  from { opacity: 1; filter: blur(0); }
+  to { opacity: 0; filter: blur(10px); }
 }
 
-@keyframes lo-intro-rise {
+@keyframes lo-intro-hand-in {
+  0% { opacity: 0; filter: blur(16px); transform: translateX(16%); }
+  45% { opacity: 1; }
+  100% { opacity: 1; filter: none; transform: none; }
+}
+
+@keyframes lo-intro-cursor-in {
   from {
     opacity: 0;
-    transform: translateY(16px);
+    filter: blur(6px);
+    transform: translate3d(calc(-48px - var(--d, 0.5) * 200px), calc((var(--y, 50) - 50) * 0.9px), 0);
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  to { opacity: 1; filter: none; transform: none; }
 }
 
-@keyframes lo-intro-curtain-exit {
-  0% {
-    opacity: 1;
-    transform: translateY(0);
+@keyframes lo-intro-cursor-idle {
+  from { transform: translate(0, 0); }
+  to { transform: translate(-2px, 1px); }
+}
+
+@keyframes lo-intro-dissolve {
+  0%, 40% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lo-intro,
+  .lo-intro *,
+  .lo-intro.is-leaving,
+  .lo-intro.is-leaving * {
+    animation: none !important;
+    transition: none !important;
   }
-  65% {
-    opacity: 1;
-    transform: translateY(-68%);
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-100%);
+
+  .lo-shell.is-intro-behind {
+    transform: none;
+    filter: none;
   }
 }
 

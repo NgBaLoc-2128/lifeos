@@ -1,11 +1,11 @@
-const CACHE_NAME = 'lifeos-shell-v14';
+const CACHE_NAME = 'lifeos-shell-v15';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
   './assets/icon.svg',
-  './assets/intro-hero-day.jpg',
-  './assets/intro-hero-night.jpg',
+  './assets/intro-hand-day.webp',
+  './assets/intro-hand-night.webp',
   './assets/note-board-day.jpg',
   './assets/note-board-night.jpg',
   './core/theme.css',
