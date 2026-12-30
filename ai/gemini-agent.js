@@ -30,6 +30,7 @@ import {
   removePage,
   selectPage,
   setActiveFilter,
+  setBlockPriority,
   setBlockSpan,
   setLayoutMode,
   setTheme,
@@ -88,7 +89,7 @@ const LEGACY_MODELS = new Set([
 
 const VALID_OPS = [
   'create_page', 'select_page', 'rename_page', 'delete_page',
-  'create_block', 'rename_block', 'resize_block', 'delete_block', 'set_icon',
+  'create_block', 'rename_block', 'resize_block', 'set_priority', 'delete_block', 'set_icon',
   'update_note',
   'add_todo', 'toggle_todo', 'edit_todo', 'delete_todo', 'clear_done',
   'add_schedule', 'update_schedule', 'delete_schedule',
@@ -106,7 +107,7 @@ const NON_CACHEABLE_OPS = new Set([
 const COMPACT_SYSTEM_PROMPT =
   'Bạn là Gemini con của LifeOS. Trả lời tiếng Việt ngắn gọn ở "r", thao tác ở "a" (rỗng nếu chỉ hỏi/tóm tắt). ' +
   'Dùng id có sẵn trong Ctx.b khi sửa/xóa; lập kế hoạch thì tách việc/lịch cụ thể vào "it" (todo: chuỗi; schedule: "HH:MM|Tên@Nơi"; links: "Tên|https://..."). ' +
-  'set_theme: sand-moss|warm-wood; resize_block: t=sm|md|lg; update_note: m="replace" hoặc bỏ trống để nối thêm; toggle_todo: d=true|false.';
+  'set_theme: sand-moss|warm-wood; resize_block: t=sm|md|lg; set_priority: t=none|low|medium|high; update_note: m="replace" hoặc bỏ trống để nối thêm; toggle_todo: d=true|false.';
 
 const COMPACT_PLAN_SCHEMA = {
   type: 'object',
@@ -625,6 +626,32 @@ function parseSingleOfflineClause(rawText) {
         }
       }
       return { reply: `Chưa tìm thấy lịch "${hint}" để dời giờ.`, actions: [], confidence: 'high' };
+    }
+  }
+
+  // Set card priority color (0-token local Vietnamese NLU)
+  const prioMap = (rawP) => {
+    const p = norm(rawP);
+    if (/(khan cap|rat quan trong|gap|do|cao|high|urgent)/.test(p)) return { id: 'high', label: 'Khẩn cấp' };
+    if (/(quan trong|vang|trung binh|uu tien|medium)/.test(p)) return { id: 'medium', label: 'Quan trọng' };
+    if (/(thap|xanh|nhe|low)/.test(p)) return { id: 'low', label: 'Thấp' };
+    if (/(mac dinh|binh thuong|xoa mau|bo mau|none|trung tinh)/.test(p)) return { id: 'none', label: 'Mặc định' };
+    return null;
+  };
+  const prioMatch = text.match(/^(?:đánh dấu|danh dau|đổi màu|doi mau|đặt màu|dat mau|đặt mức|dat muc|chuyển màu|chuyen mau)\s+(?:ưu tiên\s+|uu tien\s+|quan trọng\s+|quan trong\s+)?(?:cho\s+|của\s+|cua\s+)?(?:thẻ\s+|the\s+)?(.+?)\s+(?:là|la|sang|thành|thanh|màu|mau|:)\s+(.+)$/i);
+  if (prioMatch) {
+    const chosen = prioMap(prioMatch[2].trim());
+    if (chosen) {
+      const hint = prioMatch[1].trim();
+      const target = findBlockByHint(blocks, hint);
+      if (target) {
+        return {
+          reply: `Đã đặt mức độ "${chosen.label}" cho thẻ "${target.title}".`,
+          actions: [{ type: 'set_priority', id: target.id, t: chosen.id }],
+          confidence: 'high'
+        };
+      }
+      return { reply: `Chưa tìm thấy thẻ "${hint}" để đổi màu.`, actions: [], confidence: 'high' };
     }
   }
 
@@ -1258,6 +1285,20 @@ function executeValidatedActions(actions) {
         const candidate = String(act.t || act.m || '').trim();
         if (target && ['sm', 'md', 'lg'].includes(candidate)) {
           setBlockSpan(target.id, candidate);
+          count += 1;
+        }
+        break;
+      }
+      case 'set_priority': {
+        const target = resolveTargetBlock(act) || getActiveBlocks()[0] || null;
+        const rawP = norm(act.t || act.m || '');
+        let prio = '';
+        if (['high', 'khan cap', 'gap', 'do', 'cao', 'urgent'].includes(rawP)) prio = 'high';
+        else if (['medium', 'quan trong', 'vang', 'trung binh', 'uu tien'].includes(rawP)) prio = 'medium';
+        else if (['low', 'thap', 'xanh', 'nhe'].includes(rawP)) prio = 'low';
+        else if (['none', 'mac dinh', 'binh thuong', 'trung tinh', 'xoa mau', 'bo mau'].includes(rawP)) prio = 'none';
+        if (target && prio) {
+          setBlockPriority(target.id, prio);
           count += 1;
         }
         break;

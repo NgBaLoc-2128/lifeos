@@ -1,6 +1,8 @@
 /* Widget Registry & Zero-Chrome Card Frame with Single Context Menu */
-import { el } from '../core/security.js';
+import { PRIORITY_META, el, sanitizePriority } from '../core/security.js';
 import {
+  attachPopover,
+  closeActivePopover,
   createIconNode,
   createUiIcon,
   openIconPicker,
@@ -10,6 +12,7 @@ import {
   getActiveBlocks,
   moveBlockStep,
   reorderBlocks,
+  setBlockPriority,
   setBlockSpan,
   updateBlock
 } from '../core/storage.js';
@@ -37,6 +40,36 @@ const RENDERERS = {
 
 let draggingBlockId = null;
 
+function openPriorityPicker(anchorEl, block) {
+  const currentPriority = sanitizePriority(block.priority);
+  const pop = el('div', {
+    className: 'lo-popover lo-prio-popover',
+    role: 'dialog',
+    'aria-label': 'Mức độ quan trọng'
+  }, [
+    el('div', { className: 'lo-pop-title', text: 'Mức độ quan trọng' }),
+    ...PRIORITY_META.map((p) => {
+      const isActive = currentPriority === p.id;
+      return el('button', {
+        type: 'button',
+        className: `lo-prio-option${isActive ? ' is-active' : ''}`,
+        onClick: () => {
+          setBlockPriority(block.id, p.id);
+          closeActivePopover();
+        }
+      }, [
+        el('span', { className: 'lo-prio-swatch', dataset: { priority: p.id }, 'aria-hidden': 'true' }),
+        el('span', { className: 'lo-prio-option-main' }, [
+          el('span', { className: 'lo-prio-option-label', text: p.label }),
+          el('span', { className: 'lo-prio-option-desc', text: p.desc })
+        ]),
+        isActive ? el('span', { className: 'lo-menu-check', text: '✓', 'aria-hidden': 'true' }) : null
+      ]);
+    })
+  ]);
+  attachPopover(pop, anchorEl, 'end');
+}
+
 export function createCardElement(block, callbacks = {}) {
   const renderer = RENDERERS[block.type];
   if (!renderer) return null;
@@ -46,6 +79,8 @@ export function createCardElement(block, callbacks = {}) {
   const idx = allBlocks.findIndex((b) => b.id === block.id);
   const isFirst = idx <= 0;
   const isLast = idx === -1 || idx >= allBlocks.length - 1;
+  const priority = sanitizePriority(block.priority);
+  const priorityMeta = PRIORITY_META.find((p) => p.id === priority) || PRIORITY_META[0];
 
   const iconBtn = el('button', {
     type: 'button',
@@ -99,6 +134,21 @@ export function createCardElement(block, callbacks = {}) {
     }
   });
 
+  const prioBtn = el('button', {
+    type: 'button',
+    className: `lo-prio-btn${priority !== 'none' ? ' is-labeled' : ''}`,
+    dataset: { priority },
+    title: 'Đổi màu theo mức độ quan trọng',
+    'aria-label': `Mức độ quan trọng của ${block.title}: ${priorityMeta.label}`,
+    onClick: () => openPriorityPicker(prioBtn, block)
+  }, priority !== 'none'
+    ? [
+        el('span', { className: 'lo-prio-swatch', dataset: { priority }, 'aria-hidden': 'true' }),
+        el('span', { text: priorityMeta.label })
+      ]
+    : [createUiIcon('flag')]
+  );
+
   const moreBtn = el('button', {
     type: 'button',
     className: 'lo-card-more',
@@ -110,6 +160,13 @@ export function createCardElement(block, callbacks = {}) {
         { label: 'Nhỏ (1/3 hàng)', active: block.span === 'sm', onClick: () => setBlockSpan(block.id, 'sm') },
         { label: 'Vừa (nửa hàng)', active: block.span === 'md', onClick: () => setBlockSpan(block.id, 'md') },
         { label: 'Rộng (cả hàng)', active: block.span === 'lg', onClick: () => setBlockSpan(block.id, 'lg') },
+        { type: 'separator' },
+        { type: 'label', label: 'Mức độ quan trọng' },
+        ...PRIORITY_META.map((p) => ({
+          label: p.label,
+          active: priority === p.id,
+          onClick: () => setBlockPriority(block.id, p.id)
+        })),
         { type: 'separator' },
         { label: 'Đổi biểu tượng thẻ...', icon: block.icon || '◈', onClick: () => openIconPicker(iconBtn, block.icon, (k) => updateBlock(block.id, (b) => { b.icon = k; return b; })) },
         { label: 'Chuyển lên trên', icon: 'ui:moveUp', disabled: isFirst, onClick: () => moveBlockStep(block.id, -1) },
@@ -141,12 +198,12 @@ export function createCardElement(block, callbacks = {}) {
   if (badge) {
     headChildren.push(el('span', { className: 'lo-card-badge', text: badge }));
   }
-  headChildren.push(moreBtn);
+  headChildren.push(prioBtn, moreBtn);
 
   const headEl = el('header', { className: 'lo-card-head' }, headChildren);
   const card = el('article', {
     className: 'lo-card',
-    dataset: { blockId: block.id, span: block.span, type: block.type }
+    dataset: { blockId: block.id, span: block.span, type: block.type, priority }
   }, [headEl, body]);
 
   // Allow dragging from the card header background (not from inputs/buttons)

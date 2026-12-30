@@ -156,6 +156,23 @@ const UI_ICONS = {
   shield: [
     ['path', { d: 'M12 3.2 19 6v5.4c0 4.6-3 7.8-7 9.4-4-1.6-7-4.8-7-9.4V6l7-2.8Z' }],
     ['path', { d: 'm9 12.2 2.1 2.1 4.1-4.1' }]
+  ],
+  calendar: [
+    ['rect', { x: '3.5', y: '5', width: '17', height: '15.5', rx: '2.5' }],
+    ['path', { d: 'M8 3.2v3.6M16 3.2v3.6M3.5 9.8h17' }]
+  ],
+  chevronLeft: [
+    ['path', { d: 'M14.5 6.5 9 12l5.5 5.5' }]
+  ],
+  chevronRight: [
+    ['path', { d: 'M9.5 6.5 15 12l-5.5 5.5' }]
+  ],
+  chevronDown: [
+    ['path', { d: 'M6.5 9.5 12 15l5.5-5.5' }]
+  ],
+  flag: [
+    ['path', { d: 'M6 4v16' }],
+    ['path', { d: 'M6 4.5h11l-2.2 4 2.2 4H6' }]
   ]
 };
 
