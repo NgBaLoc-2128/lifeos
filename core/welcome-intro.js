@@ -1,38 +1,45 @@
-/* LifeOS Editorial Cinematic Opening Screen (Inspired by luxury wellness architecture) */
-import { clearNode, el, sanitizeOwnerName, svgEl } from './security.js';
-import { createUiIcon } from './icons.js';
-import { THEMES, resolveEffectiveTheme } from './storage.js';
+/* LifeOS Opening Screen — minimal "Linear animation principle" composition.
+ * One noble greeting sentence + one entry button. A heavy, slow human hand meets
+ * a light, fast swarm of pixel cursors (larger elements feel heavier and move slower). */
+import { el, sanitizeOwnerName, svgEl } from './security.js';
 
 const WEEKDAY_FULL = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
+const GREETING_SALUTATION = 'Kính chào chủ nhân tôn quý,';
+const HEADLINE_FONT = '"Newsreader", "Iowan Old Style", Georgia, "Times New Roman", serif';
+
+// 17×12 bitmap of a pointing hand (☞). "#" = ink outline, "o" = fill.
+const CURSOR_BITMAP = [
+  '.....###.........',
+  '....#ooo#........',
+  '..##oooo########.',
+  '.#oooooooooooooo#',
+  '#ooooooooooooooo#',
+  '#oooooooo#######.',
+  '#ooooooooo#......',
+  '#oooooooo#.......',
+  '#oooooooo#.......',
+  '#ooooooo#........',
+  '.#ooooo#.........',
+  '..#####..........'
+];
 
 let activeIntroEl = null;
-let activeIntroTimer = null;
 let activeKeyHandler = null;
-let activePointerHandler = null;
+let activeResizeHandler = null;
 let activeExitTimer = null;
 let isLeaving = false;
 
 export function getWelcomeGreeting(date = new Date(), ownerName = 'Bá Lộc') {
-  const hour = date.getHours();
-  let prefix = 'Chào buổi tối, ';
-  let subtitle = 'Không gian yên tĩnh dành riêng cho bạn — ghi nhanh ý tưởng rồi nghỉ ngơi thật sớm nhé.';
-
-  if (hour >= 5 && hour < 12) {
-    prefix = 'Chào buổi sáng, ';
-    subtitle = 'Một ngày mới đang mở ra — sắp xếp nhẹ nhàng và bắt đầu thật tập trung nhé.';
-  } else if (hour >= 12 && hour < 18) {
-    prefix = 'Chào buổi chiều, ';
-    subtitle = 'Giữ nhịp thật êm, hoàn thành từng điều quan trọng nhất hôm nay.';
-  } else if (hour >= 18 && hour < 22) {
-    prefix = 'Chào buổi tối, ';
-    subtitle = 'Khép lại một ngày gọn gàng, ghi lại vài suy nghĩ trước khi nghỉ ngơi.';
-  }
-
+  void date;
+  const name = sanitizeOwnerName(ownerName);
   return {
-    eyebrow: 'Chào mừng chủ nhân trở lại',
-    prefix,
-    name: sanitizeOwnerName(ownerName),
-    subtitle
+    salutation: GREETING_SALUTATION,
+    name,
+    sentence: `${GREETING_SALUTATION} ${name}.`,
+    // Legacy fields kept for compatibility with older callers.
+    eyebrow: '',
+    prefix: GREETING_SALUTATION,
+    subtitle: ''
   };
 }
 
@@ -49,71 +56,105 @@ export function formatIntroClock(date = new Date()) {
   return `${hh}:${mm}:${ss}`;
 }
 
-function getMonolithParts(date = new Date()) {
-  return {
-    monthLabel: `THÁNG ${date.getMonth() + 1}`,
-    dayNum: String(date.getDate()).padStart(2, '0'),
-    weekday: WEEKDAY_FULL[date.getDay()].toUpperCase(),
-    year: String(date.getFullYear()),
-    clock: formatIntroClock(date)
+function bitmapToPath(char) {
+  let d = '';
+  CURSOR_BITMAP.forEach((row, y) => {
+    for (let x = 0; x < row.length; x += 1) {
+      if (row[x] === char) d += `M${x} ${y}h1v1h-1z`;
+    }
+  });
+  return d;
+}
+
+const CURSOR_INK_PATH = bitmapToPath('#');
+const CURSOR_FILL_PATH = bitmapToPath('o');
+
+function createPixelCursor() {
+  return svgEl(
+    'svg',
+    {
+      class: 'lo-intro-cursor-svg',
+      viewBox: '0 0 17 12',
+      'shape-rendering': 'crispEdges',
+      'aria-hidden': 'true'
+    },
+    [
+      svgEl('path', { class: 'lo-intro-cursor-fill', d: CURSOR_FILL_PATH }),
+      svgEl('path', { class: 'lo-intro-cursor-ink', d: CURSOR_INK_PATH })
+    ]
+  );
+}
+
+// Deterministic pseudo-random so the swarm formation is identical every visit.
+function seededRandom(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
   };
 }
 
-function createWovenBrandMark() {
-  const petals = [];
-  for (let i = 0; i < 8; i += 1) {
-    const angle = i * 45;
-    petals.push(
-      svgEl('ellipse', {
-        cx: '18',
-        cy: '10.5',
-        rx: '4.6',
-        ry: '7.2',
-        transform: `rotate(${angle} 18 18)`
-      })
-    );
+function createSwarm() {
+  const rand = seededRandom(20261230);
+  const cursors = [];
+  const total = 40;
+  for (let i = 0; i < total; i += 1) {
+    // d = distance from the tip (0 = touching the fingertip, 1 = far left edge).
+    const d = i === 0 ? 0 : Math.min(1, 0.03 + Math.pow(rand(), 1.35) * 0.97);
+    const spread = (rand() * 2 - 1) * (0.06 + d * 0.9);
+    const x = (1 - d) * 100;
+    const y = 50 + spread * 50;
+    const node = el('span', { className: 'lo-intro-cursor' }, [createPixelCursor()]);
+    node.style.setProperty('--x', x.toFixed(2));
+    node.style.setProperty('--y', y.toFixed(2));
+    node.style.setProperty('--d', d.toFixed(3));
+    node.style.setProperty('--delay', `${Math.round(560 + d * 260 + rand() * 120)}ms`);
+    node.style.setProperty('--idle', `${(2.6 + rand() * 2.4).toFixed(2)}s`);
+    node.style.setProperty('--idle-delay', `${(rand() * -3).toFixed(2)}s`);
+    cursors.push(node);
   }
-  return svgEl(
-    'svg',
-    {
-      class: 'lo-intro-mark-svg',
-      viewBox: '0 0 36 36',
-      fill: 'none',
-      stroke: 'currentColor',
-      'stroke-width': '1.35',
-      'aria-hidden': 'true'
-    },
-    petals
-  );
+  return el('div', { className: 'lo-intro-swarm', 'aria-hidden': 'true' }, cursors);
 }
 
-function createPrismRipplesSvg() {
-  const rings = [
-    { r: 175, cls: 'lo-intro-ripple lo-intro-ripple-1', sw: '0.9' },
-    { r: 280, cls: 'lo-intro-ripple lo-intro-ripple-2', sw: '0.75' },
-    { r: 400, cls: 'lo-intro-ripple lo-intro-ripple-3', sw: '0.6' },
-    { r: 530, cls: 'lo-intro-ripple lo-intro-ripple-4', sw: '0.45' }
-  ];
-  return svgEl(
-    'svg',
-    {
-      class: 'lo-intro-ripples',
-      viewBox: '0 0 1200 760',
-      preserveAspectRatio: 'xMidYMid slice',
-      fill: 'none',
-      'aria-hidden': 'true'
-    },
-    rings.map((ring) =>
-      svgEl('circle', {
-        class: ring.cls,
-        cx: '790',
-        cy: '390',
-        r: String(ring.r),
-        stroke: 'currentColor',
-        'stroke-width': ring.sw
-      })
-    )
-  );
+// Renders text as a crisp pixel-serif bitmap: draw small, threshold alpha, upscale pixelated.
+function paintPixelText(canvas, text, cssFontSize) {
+  const ctx = canvas.getContext && canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx || !text || !cssFontSize) return false;
+  const pixel = Math.max(2, Math.round(cssFontSize / 26));
+  const lowSize = Math.max(10, Math.round(cssFontSize / pixel));
+  const font = `400 ${lowSize}px ${HEADLINE_FONT}`;
+  ctx.font = font;
+  const m = ctx.measureText(text);
+  const ascent = Math.ceil(m.actualBoundingBoxAscent || lowSize * 0.95);
+  const descent = Math.ceil(m.actualBoundingBoxDescent || lowSize * 0.3);
+  const padX = Math.ceil(lowSize * 0.06);
+  const padY = 3;
+  const w = Math.max(1, Math.ceil(m.width) + padX * 2);
+  const h = Math.max(1, ascent + descent + padY * 2);
+  canvas.width = w;
+  canvas.height = h;
+  ctx.clearRect(0, 0, w, h);
+  ctx.font = font;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(text, padX, ascent + padY);
+  try {
+    const img = ctx.getImageData(0, 0, w, h);
+    const data = img.data;
+    for (let i = 3; i < data.length; i += 4) {
+      const on = data[i] > 88;
+      data[i - 3] = 255;
+      data[i - 2] = 255;
+      data[i - 1] = 255;
+      data[i] = on ? 255 : 0;
+    }
+    ctx.putImageData(img, 0, 0);
+  } catch {
+    /* keep anti-aliased rendering if pixel access is unavailable */
+  }
+  canvas.style.width = `${w * pixel}px`;
+  canvas.style.height = `${h * pixel}px`;
+  return true;
 }
 
 export function isWelcomeIntroActive() {
@@ -121,10 +162,6 @@ export function isWelcomeIntroActive() {
 }
 
 function cleanupIntroImmediate() {
-  if (activeIntroTimer) {
-    clearInterval(activeIntroTimer);
-    activeIntroTimer = null;
-  }
   if (activeExitTimer) {
     clearTimeout(activeExitTimer);
     activeExitTimer = null;
@@ -133,9 +170,9 @@ function cleanupIntroImmediate() {
     document.removeEventListener('keydown', activeKeyHandler, true);
     activeKeyHandler = null;
   }
-  if (activePointerHandler && activeIntroEl) {
-    activeIntroEl.removeEventListener('pointermove', activePointerHandler);
-    activePointerHandler = null;
+  if (activeResizeHandler) {
+    window.removeEventListener('resize', activeResizeHandler);
+    activeResizeHandler = null;
   }
   const shell = document.querySelector('.lo-shell');
   if (shell) shell.classList.remove('is-intro-behind');
@@ -152,264 +189,67 @@ export function mountWelcomeIntro(st, callbacks = {}) {
   const shell = document.querySelector('.lo-shell');
   if (shell) shell.classList.add('is-intro-behind');
 
-  const nowInitial = new Date();
-  const ownerName = sanitizeOwnerName(st?.ownerName);
-  const initialTheme = resolveEffectiveTheme(st || { theme: 'sand-moss' });
-  let lastHourBucket = `${nowInitial.getFullYear()}-${nowInitial.getMonth()}-${nowInitial.getDate()}-${nowInitial.getHours()}`;
-  let lastDayKey = `${nowInitial.getFullYear()}-${nowInitial.getMonth()}-${nowInitial.getDate()}`;
+  const greeting = getWelcomeGreeting(new Date(), st?.ownerName);
 
-  const dayImg = el('img', {
-    className: `lo-intro-bg-img is-day${initialTheme !== 'warm-wood' ? ' is-visible' : ''}`,
-    src: './assets/intro-hero-day.jpg',
-    alt: '',
-    'aria-hidden': 'true',
-    decoding: 'async',
-    fetchpriority: 'high'
-  });
-  const nightImg = el('img', {
-    className: `lo-intro-bg-img is-night${initialTheme === 'warm-wood' ? ' is-visible' : ''}`,
-    src: './assets/intro-hero-night.jpg',
-    alt: '',
-    'aria-hidden': 'true',
-    decoding: 'async'
-  });
-
-  const mediaParallaxEl = el('div', { className: 'lo-intro-media-parallax', 'aria-hidden': 'true' }, [
-    el('div', { className: 'lo-intro-media-inner' }, [dayImg, nightImg])
+  // ——— The one sentence ———
+  const nameText = el('span', { className: 'lo-intro-name-text', text: `${greeting.name}.` });
+  const nameCanvas = el('canvas', { className: 'lo-intro-name-canvas', 'aria-hidden': 'true' });
+  const nameLine = el('span', { className: 'lo-intro-line lo-intro-line-name' }, [nameText, nameCanvas]);
+  const headline = el('h1', { className: 'lo-intro-greeting', 'aria-label': greeting.sentence }, [
+    el('span', { className: 'lo-intro-line lo-intro-line-salute', text: greeting.salutation }),
+    nameLine
   ]);
 
-  const syncBackdropTheme = (effectiveId) => {
-    const isNight = effectiveId === 'warm-wood';
-    dayImg.classList.toggle('is-visible', !isNight);
-    nightImg.classList.toggle('is-visible', isNight);
-  };
-
-  const modeSeg = el('div', {
-    className: 'lo-intro-mode',
-    role: 'group',
-    'aria-label': 'Chế độ Ngày và Đêm'
-  });
-
-  const syncModeButtons = (effectiveId) => {
-    syncBackdropTheme(effectiveId);
-    clearNode(modeSeg);
-    for (const t of THEMES) {
-      const isActive = effectiveId === t.id;
-      modeSeg.appendChild(
-        el('button', {
-          type: 'button',
-          className: `lo-intro-mode-btn${isActive ? ' is-active' : ''}`,
-          title: `Chế độ ${t.name}`,
-          'aria-label': `Chuyển sang chế độ ${t.name}`,
-          'aria-pressed': isActive ? 'true' : 'false',
-          onClick: () => {
-            if (typeof callbacks.onSelectTheme === 'function') {
-              callbacks.onSelectTheme(t.id);
-            }
-            syncModeButtons(t.id);
-          }
-        }, [
-          createUiIcon(t.icon || (t.mode === 'dark' ? 'moon' : 'sun')),
-          el('span', { text: t.shortLabel || t.name })
-        ])
-      );
-    }
-  };
-  syncModeButtons(initialTheme);
-
-  const utilDateText = el('span', { text: formatIntroDate(nowInitial) });
-  const utilClockText = el('span', { className: 'tabular', text: formatIntroClock(nowInitial) });
-
-  const isSynced = callbacks.syncStatus === 'synced';
-  const utilSyncBtn = el('button', {
-    type: 'button',
-    className: 'lo-intro-util-btn',
-    onClick: () => dismiss('sync')
-  }, [
-    el('span', { className: 'lo-intro-util-icon', 'aria-hidden': 'true' }, [
-      createUiIcon(isSynced ? 'cloudCheck' : 'cloud')
-    ]),
-    el('span', { text: isSynced ? 'Tự đồng bộ' : 'Đồng bộ' })
+  // ——— Heavy hand vs. light swarm ———
+  const handEl = el('div', { className: 'lo-intro-hand', 'aria-hidden': 'true' }, [
+    el('img', { className: 'lo-intro-hand-img is-day', src: './assets/intro-hand-day.webp', alt: '', decoding: 'async', draggable: 'false' }),
+    el('img', { className: 'lo-intro-hand-img is-night', src: './assets/intro-hand-night.webp', alt: '', decoding: 'async', draggable: 'false' })
   ]);
+  const stage = el('div', { className: 'lo-intro-stage', 'aria-hidden': 'true' }, [createSwarm(), handEl]);
 
-  const utilBar = el('div', { className: 'lo-intro-util' }, [
-    el('div', { className: 'lo-intro-util-inner' }, [
-      el('div', { className: 'lo-intro-util-item lo-intro-util-date' }, [
-        el('span', { className: 'lo-intro-util-icon', 'aria-hidden': 'true' }, [createUiIcon('calendar')]),
-        utilDateText
-      ]),
-      el('span', { className: 'lo-intro-util-sep', 'aria-hidden': 'true' }),
-      el('div', { className: 'lo-intro-util-item lo-intro-util-clock' }, [utilClockText]),
-      el('span', { className: 'lo-intro-util-sep lo-intro-util-desktop-only', 'aria-hidden': 'true' }),
-      utilSyncBtn,
-      el('span', { className: 'lo-intro-util-sep lo-intro-util-desktop-only', 'aria-hidden': 'true' }),
-      el('span', { className: 'lo-intro-util-kbd lo-intro-util-desktop-only', text: 'Enter ↵' })
-    ])
-  ]);
-
-  const navItems = [
-    { label: 'Không gian', target: 'all' },
-    { label: 'Bảng ghi chú', target: 'board' },
-    { label: 'Lịch biểu', target: 'calendar' },
-    { label: 'Việc cần làm', target: 'todo' },
-    { label: 'Gemini con', target: 'ai' }
-  ];
-
-  const navBar = el('header', { className: 'lo-intro-nav' }, [
-    el('button', {
-      type: 'button',
-      className: 'lo-intro-brand',
-      'aria-label': 'LifeOS — Vào không gian chính',
-      onClick: () => dismiss('all')
-    }, [
-      el('span', { className: 'lo-intro-mark', 'aria-hidden': 'true' }, [createWovenBrandMark()]),
-      el('span', { className: 'lo-intro-wordmark', text: 'LifeOS' })
-    ]),
-    el('nav', { className: 'lo-intro-nav-links', 'aria-label': 'Điều hướng nhanh' },
-      navItems.map((item) =>
-        el('button', {
-          type: 'button',
-          className: 'lo-intro-nav-link',
-          text: item.label,
-          onClick: () => dismiss(item.target)
-        })
-      )
-    ),
-    el('div', { className: 'lo-intro-nav-right' }, [
-      modeSeg,
-      el('button', {
-        type: 'button',
-        className: 'lo-intro-nav-cta',
-        text: 'Bắt đầu',
-        onClick: () => dismiss('all')
-      })
-    ])
-  ]);
-
-  const greeting = getWelcomeGreeting(nowInitial, ownerName);
-  const line1Text = el('span', { className: 'lo-intro-line lo-intro-line-1', text: greeting.prefix.trim() });
-  const line2Text = el('span', { className: 'lo-intro-line lo-intro-line-2' }, [
-    el('span', { className: 'lo-intro-name', text: greeting.name }),
-    '.'
-  ]);
-  const taglineMainNode = el('span', { className: 'lo-intro-tagline-main', text: 'KHÔNG GIAN CÁ NHÂN DÀNH RIÊNG CHO BẠN' });
-  const taglineDotNode = el('span', { className: 'lo-intro-tagline-dot', text: ' · ', 'aria-hidden': 'true' });
-  const taglineDateNode = el('span', { className: 'lo-intro-tagline-date', text: `${formatIntroDate(nowInitial).toUpperCase()}.` });
-  const taglineNode = el('h1', { className: 'lo-intro-tagline' }, [
-    taglineMainNode,
-    taglineDotNode,
-    taglineDateNode
-  ]);
-  const subNode = el('p', { className: 'lo-intro-sub', text: greeting.subtitle });
-
+  // ——— The one button ———
   const startBtn = el('button', {
     type: 'button',
     id: 'intro-start-btn',
     className: 'lo-intro-cta',
-    onClick: () => dismiss('all')
-  }, [
-    el('span', { text: 'Bắt đầu' }),
-    el('span', { className: 'lo-intro-cta-arrow', 'aria-hidden': 'true' }, [createUiIcon('arrowRight')])
-  ]);
-
-  const monoParts = getMonolithParts(nowInitial);
-  const monoMonthNode = el('span', { className: 'lo-intro-mono-month', text: monoParts.monthLabel });
-  const monoDayNode = el('span', { className: 'lo-intro-mono-day tabular', text: monoParts.dayNum });
-  const monoWeekdayNode = el('span', { className: 'lo-intro-mono-weekday', text: monoParts.weekday });
-  const monoYearNode = el('span', { className: 'lo-intro-mono-year tabular', text: monoParts.year });
-  const monoClockNode = el('span', { className: 'lo-intro-mono-clock tabular', text: monoParts.clock });
-
-  const monolithEl = el('aside', {
-    className: 'lo-intro-monolith',
-    'aria-label': `Ngày hôm nay: ${formatIntroDate(nowInitial)}`
-  }, [
-    monoMonthNode,
-    el('div', { className: 'lo-intro-mono-day-box' }, [monoDayNode]),
-    el('div', { className: 'lo-intro-mono-meta' }, [
-      monoWeekdayNode,
-      monoYearNode
-    ]),
-    el('div', { className: 'lo-intro-mono-rule', 'aria-hidden': 'true' }),
-    monoClockNode
-  ]);
-
-  const mobileDock = el('div', { className: 'lo-intro-mobile-dock', role: 'group', 'aria-label': 'Thao tác nhanh' }, [
-    el('button', {
-      type: 'button',
-      className: 'lo-intro-dock-btn',
-      text: isSynced ? 'Tự đồng bộ' : 'Đồng bộ',
-      onClick: () => dismiss('sync')
-    }),
-    el('button', {
-      type: 'button',
-      className: 'lo-intro-dock-btn is-primary',
-      onClick: () => dismiss('all')
-    }, [
-      el('span', { text: 'Bắt đầu' }),
-      el('span', { className: 'lo-intro-cta-arrow', 'aria-hidden': 'true' }, [createUiIcon('arrowRight')])
-    ]),
-    el('button', {
-      type: 'button',
-      className: 'lo-intro-dock-btn',
-      text: 'Lịch biểu',
-      onClick: () => dismiss('calendar')
-    })
-  ]);
+    text: 'Bước vào',
+    'aria-label': 'Bước vào không gian của ngài',
+    onClick: () => dismiss()
+  });
 
   const introEl = el('section', {
     className: 'lo-intro',
     role: 'dialog',
     'aria-modal': 'true',
-    'aria-label': 'Chào mừng đến với LifeOS'
+    'aria-label': greeting.sentence,
+    tabindex: '-1'
   }, [
-    utilBar,
-    el('div', { className: 'lo-intro-hero' }, [
-      el('div', { className: 'lo-intro-media', 'aria-hidden': 'true' }, [
-        mediaParallaxEl,
-        createPrismRipplesSvg(),
-        el('div', { className: 'lo-intro-scrim' })
-      ]),
-      navBar,
-      el('div', { className: 'lo-intro-content' }, [
-        el('div', { className: 'lo-intro-copy' }, [
-          el('div', { className: 'lo-intro-headline' }, [
-            el('div', { className: 'lo-intro-line-mask' }, [line1Text]),
-            el('div', { className: 'lo-intro-line-mask' }, [line2Text])
-          ]),
-          taglineNode,
-          subNode,
-          el('div', { className: 'lo-intro-actions' }, [
-            startBtn,
-            el('span', { className: 'lo-intro-hint', text: 'Nhấn Enter để vào không gian' })
-          ])
-        ]),
-        monolithEl
-      ])
-    ]),
-    mobileDock
+    el('div', { className: 'lo-intro-frame' }, [headline, stage, startBtn])
   ]);
 
-  const dismiss = (target = 'all') => {
+  const repaintName = () => {
+    if (!nameLine.isConnected) return;
+    const size = parseFloat(getComputedStyle(nameLine).fontSize) || 64;
+    const ok = paintPixelText(nameCanvas, nameText.textContent || '', size);
+    nameLine.classList.toggle('is-pixel-ready', ok);
+  };
+
+  const dismiss = () => {
     if (isLeaving) return;
     isLeaving = true;
-    if (activeIntroTimer) {
-      clearInterval(activeIntroTimer);
-      activeIntroTimer = null;
-    }
     if (activeKeyHandler) {
       document.removeEventListener('keydown', activeKeyHandler, true);
       activeKeyHandler = null;
     }
-    if (activePointerHandler) {
-      introEl.removeEventListener('pointermove', activePointerHandler);
-      activePointerHandler = null;
+    if (activeResizeHandler) {
+      window.removeEventListener('resize', activeResizeHandler);
+      activeResizeHandler = null;
     }
     const currentShell = document.querySelector('.lo-shell');
     if (currentShell) currentShell.classList.remove('is-intro-behind');
     introEl.classList.add('is-leaving');
 
     const prefersReduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const delay = prefersReduced ? 20 : 500;
     activeExitTimer = setTimeout(() => {
       if (activeIntroEl === introEl) {
         introEl.remove();
@@ -418,8 +258,7 @@ export function mountWelcomeIntro(st, callbacks = {}) {
       activeExitTimer = null;
       isLeaving = false;
       if (typeof callbacks.onEnter === 'function') callbacks.onEnter();
-      if (target && typeof callbacks.onNavigate === 'function') callbacks.onNavigate(target);
-    }, delay);
+    }, prefersReduced ? 20 : 720);
   };
 
   activeKeyHandler = (e) => {
@@ -427,10 +266,10 @@ export function mountWelcomeIntro(st, callbacks = {}) {
     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       e.stopPropagation();
-      dismiss('all');
+      dismiss();
       return;
     }
-    // Block workspace shortcuts while intro overlay is active
+    // Block workspace shortcuts while the opening screen is active
     if ((e.ctrlKey || e.metaKey) && ['k', '\\', 'z'].includes(e.key.toLowerCase())) {
       e.preventDefault();
       e.stopPropagation();
@@ -441,64 +280,29 @@ export function mountWelcomeIntro(st, callbacks = {}) {
   };
   document.addEventListener('keydown', activeKeyHandler, true);
 
-  const prefersReduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  if (!prefersReduced) {
-    activePointerHandler = (e) => {
-      if (e.pointerType === 'touch' || isLeaving) return;
-      const w = window.innerWidth || 1;
-      const h = window.innerHeight || 1;
-      const px = Math.max(-1, Math.min(1, (e.clientX / w - 0.5) * 2));
-      const py = Math.max(-1, Math.min(1, (e.clientY / h - 0.5) * 2));
-      mediaParallaxEl.style.setProperty('--px', px.toFixed(3));
-      mediaParallaxEl.style.setProperty('--py', py.toFixed(3));
-    };
-    introEl.addEventListener('pointermove', activePointerHandler, { passive: true });
-  }
-
   activeIntroEl = introEl;
   document.body.appendChild(introEl);
 
-  activeIntroTimer = setInterval(() => {
-    if (!introEl.isConnected || isLeaving) {
-      if (activeIntroTimer) {
-        clearInterval(activeIntroTimer);
-        activeIntroTimer = null;
-      }
-      return;
-    }
-    const cur = new Date();
-    const clock = formatIntroClock(cur);
-    utilClockText.textContent = clock;
-    monoClockNode.textContent = clock;
-
-    const dayKey = `${cur.getFullYear()}-${cur.getMonth()}-${cur.getDate()}`;
-    if (dayKey !== lastDayKey) {
-      lastDayKey = dayKey;
-      const formattedDate = formatIntroDate(cur);
-      utilDateText.textContent = formattedDate;
-      taglineDateNode.textContent = `${formattedDate.toUpperCase()}.`;
-      const parts = getMonolithParts(cur);
-      monoMonthNode.textContent = parts.monthLabel;
-      monoDayNode.textContent = parts.dayNum;
-      monoWeekdayNode.textContent = parts.weekday;
-      monoYearNode.textContent = parts.year;
-      monolithEl.setAttribute('aria-label', `Ngày hôm nay: ${formattedDate}`);
-    }
-
-    const bucket = `${dayKey}-${cur.getHours()}`;
-    if (bucket !== lastHourBucket) {
-      lastHourBucket = bucket;
-      const nextGreet = getWelcomeGreeting(cur, ownerName);
-      line1Text.textContent = nextGreet.prefix.trim();
-      subNode.textContent = nextGreet.subtitle;
-    }
-  }, 1000);
+  repaintName();
+  if (document.fonts) {
+    document.fonts.load(`400 48px ${HEADLINE_FONT}`, greeting.name).then(repaintName).catch(() => {});
+    document.fonts.ready.then(repaintName).catch(() => {});
+  }
+  let resizeFrame = 0;
+  activeResizeHandler = () => {
+    if (resizeFrame) cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      repaintName();
+    });
+  };
+  window.addEventListener('resize', activeResizeHandler, { passive: true });
 
   requestAnimationFrame(() => {
     try {
-      startBtn.focus({ preventScroll: true });
+      introEl.focus({ preventScroll: true });
     } catch {
-      startBtn.focus();
+      introEl.focus();
     }
   });
 
