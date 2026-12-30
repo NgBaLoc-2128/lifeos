@@ -1,7 +1,9 @@
 /* LifeOS Multi-Page Local Store (Schema v2) with Undo/Redo */
 import {
   DEFAULT_ICONS,
+  clampInt,
   createEmptyState,
+  getLocalDateKey,
   normalizeThemeId,
   sanitizeDateKey,
   sanitizePriority,
@@ -124,30 +126,15 @@ export function canUndo() {
   return undoStack.length > 0;
 }
 
-/* Page management */
-export function addPage(title = '', icon = '◇') {
-  const snapshot = cloneState(state);
-  const page = {
-    id: uid('pg'),
-    title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 80) : 'Trang mới',
-    icon: typeof icon === 'string' && icon.trim() ? icon.trim().slice(0, 32) : '◇',
-    blocks: []
-  };
-  const next = sanitizeWorkspaceState({
-    ...state,
-    activePageId: page.id,
-    pages: [...state.pages, page]
-  });
-  pushUndo(snapshot);
-  state = next;
-  activeFilter = 'all';
-  notify({ render: true, reason: 'add-page', focusPageTitle: true });
+/* Single-page workspace management (strictly 1 page) */
+export function addPage() {
   return getActivePage(state);
 }
 
-export function selectPage(pageId) {
-  if (!state.pages.some((p) => p.id === pageId)) return false;
-  state = { ...state, activePageId: pageId };
+export function selectPage() {
+  const primary = state.pages[0];
+  if (!primary) return false;
+  state = { ...state, activePageId: primary.id };
   activeFilter = 'all';
   notify({ render: true, reason: 'select-page' });
   return true;
@@ -166,20 +153,8 @@ export function updatePageMeta(pageId, patch, options = {}) {
   return state.pages[idx];
 }
 
-export function removePage(pageId) {
-  const target = state.pages.find((p) => p.id === pageId);
-  if (!target) return null;
-  const snapshot = cloneState(state);
-  pushUndo(snapshot);
-  let remaining = state.pages.filter((p) => p.id !== pageId);
-  if (remaining.length === 0) {
-    remaining = [createEmptyState().pages[0]];
-  }
-  const nextActive = remaining.some((p) => p.id === state.activePageId) ? state.activePageId : remaining[0].id;
-  state = { ...state, activePageId: nextActive, pages: remaining };
-  activeFilter = 'all';
-  notify({ render: true, reason: 'remove-page', removedTitle: target.title });
-  return target;
+export function removePage() {
+  return null;
 }
 
 /* Block management scoped to active page */
@@ -207,6 +182,21 @@ function defaultDataFor(type, partial) {
 }
 
 export function addBlock(type, initial = {}) {
+  if (type === 'schedule') {
+    const todayKey = getLocalDateKey(new Date());
+    const items = Array.isArray(initial?.data?.items) ? initial.data.items : [];
+    for (const it of items) {
+      if (!it || !it.title) continue;
+      addCalendarEvent({
+        date: it.date || todayKey,
+        time: it.time || '09:00',
+        title: it.title,
+        place: it.place || '',
+        priority: initial.priority || 'none'
+      });
+    }
+    return null;
+  }
   const snapshot = cloneState(state);
   const page = getActivePage(state);
   const block = {
@@ -334,13 +324,29 @@ export function addCalendarEvent(rawEvent = {}) {
   const title = typeof rawEvent.title === 'string' ? rawEvent.title.trim().slice(0, 200) : '';
   if (!safeDate || !title) return null;
   const snapshot = cloneState(state);
+  const defaultRemind = clampInt(state.defaultRemindBeforeMin, 30, 0, 40320);
+  const defaultNag = clampInt(state.defaultNagEveryMin, 60, 15, 1440);
+  const done = Boolean(rawEvent.done);
   const event = {
     id: uid('ev'),
     date: safeDate,
     time: typeof rawEvent.time === 'string' ? rawEvent.time.trim() : '09:00',
     title,
     place: typeof rawEvent.place === 'string' ? rawEvent.place.trim().slice(0, 120) : '',
-    priority: sanitizePriority(rawEvent.priority)
+    priority: sanitizePriority(rawEvent.priority),
+    done,
+    completedAt: done ? Date.now() : null,
+    remindBeforeMin: rawEvent.remindBeforeMin !== undefined
+      ? clampInt(rawEvent.remindBeforeMin, defaultRemind, 0, 40320)
+      : defaultRemind,
+    nagEnabled: rawEvent.nagEnabled === undefined ? true : Boolean(rawEvent.nagEnabled),
+    nagEveryMin: rawEvent.nagEveryMin !== undefined
+      ? clampInt(rawEvent.nagEveryMin, defaultNag, 15, 1440)
+      : defaultNag,
+    gcalEventId: null,
+    gcalNagEventId: null,
+    gcalSyncedAt: null,
+    gcalNeedsStop: false
   };
   const next = sanitizeWorkspaceState({
     ...state,
@@ -350,6 +356,44 @@ export function addCalendarEvent(rawEvent = {}) {
   state = next;
   notify({ render: true, reason: 'add-calendar-event' });
   return state.calendarEvents.find((e) => e.id === event.id) || null;
+}
+
+export function updateCalendarEvent(eventId, updaterOrPatch, options = {}) {
+  const { recordUndo = true, render = true, reason = 'update-calendar-event' } = options;
+  const list = Array.isArray(state.calendarEvents) ? state.calendarEvents : [];
+  const idx = list.findIndex((e) => e.id === eventId);
+  if (idx === -1) return null;
+
+  const snapshot = recordUndo ? cloneState(state) : null;
+  const current = cloneState(list[idx]);
+  const updated = typeof updaterOrPatch === 'function'
+    ? (updaterOrPatch(current) || current)
+    : { ...current, ...(updaterOrPatch || {}) };
+
+  const nextEvents = list.map((e, i) => (i === idx ? updated : e));
+  const next = sanitizeWorkspaceState({ ...state, calendarEvents: nextEvents });
+  if (snapshot) pushUndo(snapshot);
+  state = next;
+  notify({ render, reason });
+  return state.calendarEvents.find((e) => e.id === eventId) || null;
+}
+
+export function toggleCalendarEventDone(eventId, forceDone) {
+  const list = Array.isArray(state.calendarEvents) ? state.calendarEvents : [];
+  const target = list.find((e) => e.id === eventId);
+  if (!target) return null;
+  const nextDone = typeof forceDone === 'boolean' ? forceDone : !target.done;
+  const hasGcal = Boolean(target.gcalEventId || target.gcalNagEventId);
+  return updateCalendarEvent(
+    eventId,
+    (ev) => ({
+      ...ev,
+      done: nextDone,
+      completedAt: nextDone ? Date.now() : null,
+      gcalNeedsStop: nextDone ? hasGcal : false
+    }),
+    { recordUndo: true, render: true, reason: 'toggle-calendar-event' }
+  );
 }
 
 export function removeCalendarEvent(eventId) {

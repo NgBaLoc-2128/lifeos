@@ -155,6 +155,25 @@ export function clampNum(val, fallback = 0, min = -1e9, max = 1e9) {
   return Math.min(max, Math.max(min, n));
 }
 
+export function clampInt(val, fallback = 0, min = 0, max = 1e9) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+export function sanitizeGcalId(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  return /^[a-zA-Z0-9_-]{4,128}$/.test(s) ? s : null;
+}
+
+export function getLocalDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function sanitizeTime(val) {
   const s = clampStr(val, 5, '').trim();
   const match = s.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
@@ -291,7 +310,9 @@ function sanitizeBlocksList(rawBlocks, seenIds = new Set()) {
   return blocks;
 }
 
-function sanitizeCalendarEvents(rawEvents) {
+function sanitizeCalendarEvents(rawEvents, defaults = {}) {
+  const defaultRemind = clampInt(defaults.defaultRemindBeforeMin, 30, 0, 40320);
+  const defaultNag = clampInt(defaults.defaultNagEveryMin, 60, 15, 1440);
   const list = Array.isArray(rawEvents) ? rawEvents.slice(0, 500) : [];
   const seenIds = new Set();
   const events = [];
@@ -303,13 +324,27 @@ function sanitizeCalendarEvents(rawEvents) {
     let id = clampStr(it.id, 64, '').trim();
     if (!id || seenIds.has(id)) id = uid('ev');
     seenIds.add(id);
+    const done = Boolean(it.done);
+    const gcalEventId = sanitizeGcalId(it.gcalEventId);
+    const gcalNagEventId = sanitizeGcalId(it.gcalNagEventId);
+    const syncedAtNum = Number(it.gcalSyncedAt);
+    const completedAtNum = Number(it.completedAt);
     events.push({
       id,
       date,
       time: sanitizeTime(it.time),
       title,
       place: clampStr(it.place, 120, '').trim(),
-      priority: sanitizePriority(it.priority)
+      priority: sanitizePriority(it.priority),
+      done,
+      completedAt: done && Number.isFinite(completedAtNum) && completedAtNum > 0 ? completedAtNum : null,
+      remindBeforeMin: clampInt(it.remindBeforeMin, defaultRemind, 0, 40320),
+      nagEnabled: it.nagEnabled === undefined ? true : Boolean(it.nagEnabled),
+      nagEveryMin: clampInt(it.nagEveryMin, defaultNag, 15, 1440),
+      gcalEventId,
+      gcalNagEventId,
+      gcalSyncedAt: Number.isFinite(syncedAtNum) && syncedAtNum > 0 ? syncedAtNum : null,
+      gcalNeedsStop: Boolean(it.gcalNeedsStop && done && (gcalEventId || gcalNagEventId))
     });
   }
   events.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
@@ -330,6 +365,9 @@ export function createEmptyState() {
     aiPrivacyStrict: true,
     ownerName: DEFAULT_OWNER_NAME,
     showWelcomeIntro: true,
+    defaultRemindBeforeMin: 30,
+    defaultNagEveryMin: 60,
+    browserNotifications: false,
     calendarEvents: [],
     pages: [
       {
@@ -349,10 +387,13 @@ export function sanitizeWorkspaceState(raw) {
   const theme = normalizeThemeId(raw.theme, base.theme);
   const nightTheme = 'warm-wood';
   const layoutMode = ALLOWED_LAYOUTS.has(raw.layoutMode) ? raw.layoutMode : base.layoutMode;
+  const defaultRemindBeforeMin = clampInt(raw.defaultRemindBeforeMin, 30, 0, 40320);
+  const defaultNagEveryMin = clampInt(raw.defaultNagEveryMin, 60, 15, 1440);
+  const browserNotifications = Boolean(raw.browserNotifications);
 
   const seenPageIds = new Set();
   const seenBlockIds = new Set();
-  const pages = [];
+  const rawPagesList = [];
 
   if (Array.isArray(raw.pages) && raw.pages.length > 0) {
     for (const p of raw.pages.slice(0, 40)) {
@@ -360,9 +401,9 @@ export function sanitizeWorkspaceState(raw) {
       let id = clampStr(p.id, 64, '').trim();
       if (!id || seenPageIds.has(id)) id = uid('pg');
       seenPageIds.add(id);
-      const rawTitle = clampStr(p.title, 80, 'Trang mới').trim() || 'Trang mới';
+      const rawTitle = clampStr(p.title, 80, 'Trang hôm nay').trim() || 'Trang hôm nay';
       const title = (id === 'pg_home' && rawTitle === 'Không gian hôm nay') ? 'Trang hôm nay' : rawTitle;
-      pages.push({
+      rawPagesList.push({
         id,
         title,
         icon: clampStr(p.icon, 32, '◇').trim() || '◇',
@@ -372,7 +413,7 @@ export function sanitizeWorkspaceState(raw) {
   } else {
     // Seamless migration from v1 single-page schema
     const legacyTitle = clampStr(raw.workspaceTitle, 80, 'Trang hôm nay').trim() || 'Trang hôm nay';
-    pages.push({
+    rawPagesList.push({
       id: 'pg_home',
       title: legacyTitle === 'Không gian hôm nay' ? 'Trang hôm nay' : legacyTitle,
       icon: clampStr(raw.workspaceIcon, 32, '◈').trim() || '◈',
@@ -380,15 +421,62 @@ export function sanitizeWorkspaceState(raw) {
     });
   }
 
-  if (pages.length === 0) {
-    pages.push(base.pages[0]);
+  // Enforce single-page mode: consolidate any extra legacy pages' blocks into primaryPage
+  const primaryPage = rawPagesList[0] || { ...base.pages[0], blocks: [] };
+  const mergedBlocks = [...primaryPage.blocks];
+  for (let i = 1; i < rawPagesList.length; i += 1) {
+    for (const blk of rawPagesList[i].blocks) {
+      if (mergedBlocks.length >= 120) break;
+      mergedBlocks.push(blk);
+    }
   }
 
-  const activePageId = pages.some((p) => p.id === raw.activePageId) ? raw.activePageId : pages[0].id;
+  // Migrate any legacy standalone `schedule` blocks into integrated calendarEvents on today's local date
+  const todayKey = getLocalDateKey(new Date());
+  const migratedEvents = Array.isArray(raw.calendarEvents) ? [...raw.calendarEvents] : [];
+  const existingEvIds = new Set(
+    migratedEvents
+      .map((e) => (e && typeof e.id === 'string' ? e.id.trim() : ''))
+      .filter(Boolean)
+  );
+  const filteredBlocks = [];
+  for (const blk of mergedBlocks) {
+    if (blk.type === 'schedule') {
+      const items = Array.isArray(blk.data?.items) ? blk.data.items : [];
+      for (const it of items) {
+        if (!it || typeof it !== 'object' || !it.title) continue;
+        const legacyId = clampStr(`legacy_sc_${blk.id}_${it.id}`, 64, '');
+        if (existingEvIds.has(legacyId)) continue;
+        existingEvIds.add(legacyId);
+        migratedEvents.push({
+          id: legacyId,
+          date: todayKey,
+          time: sanitizeTime(it.time),
+          title: clampStr(it.title, 200, '').trim(),
+          place: clampStr(it.place, 120, '').trim(),
+          priority: sanitizePriority(blk.priority),
+          done: false,
+          completedAt: null,
+          remindBeforeMin: defaultRemindBeforeMin,
+          nagEnabled: true,
+          nagEveryMin: defaultNagEveryMin
+        });
+      }
+      continue;
+    }
+    filteredBlocks.push(blk);
+  }
+
+  const singlePage = {
+    id: primaryPage.id,
+    title: primaryPage.title,
+    icon: primaryPage.icon,
+    blocks: filteredBlocks
+  };
 
   return {
     version: 2,
-    activePageId,
+    activePageId: singlePage.id,
     sidebarCollapsed: Boolean(raw.sidebarCollapsed),
     calendarCollapsed: Boolean(raw.calendarCollapsed),
     boardCollapsed: Boolean(raw.boardCollapsed),
@@ -399,8 +487,11 @@ export function sanitizeWorkspaceState(raw) {
     aiPrivacyStrict: raw.aiPrivacyStrict === undefined ? true : Boolean(raw.aiPrivacyStrict),
     ownerName: sanitizeOwnerName(raw.ownerName),
     showWelcomeIntro: raw.showWelcomeIntro === undefined ? true : Boolean(raw.showWelcomeIntro),
-    calendarEvents: sanitizeCalendarEvents(raw.calendarEvents),
-    pages
+    defaultRemindBeforeMin,
+    defaultNagEveryMin,
+    browserNotifications,
+    calendarEvents: sanitizeCalendarEvents(migratedEvents, { defaultRemindBeforeMin, defaultNagEveryMin }),
+    pages: [singlePage]
   };
 }
 

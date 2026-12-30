@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lifeos-shell-v10';
+const CACHE_NAME = 'lifeos-shell-v11';
 const APP_SHELL = [
   './',
   './index.html',
@@ -14,12 +14,12 @@ const APP_SHELL = [
   './core/welcome-intro.js',
   './core/calendar-widget.js',
   './core/note-board.js',
+  './core/google-calendar.js',
   './core/cloud-sync.js',
   './core/app.js',
   './vendor/firebase-sdk.js',
   './widgets/note.js',
   './widgets/todo.js',
-  './widgets/schedule.js',
   './widgets/counter.js',
   './widgets/links.js',
   './widgets/registry.js',
@@ -49,8 +49,9 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Only cache same-origin static app shell assets; never cache API/cross-origin data.
+  // Only cache same-origin static app shell assets; never cache API/cross-origin/dynamic config data.
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.endsWith('/google-calendar-config.json')) return;
 
   // Network-First so GitHub Pages updates appear immediately on load, with offline cache fallback.
   event.respondWith(

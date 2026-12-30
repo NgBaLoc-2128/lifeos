@@ -18,30 +18,49 @@ import {
 import {
   THEMES,
   addBlock,
-  addPage,
   canUndo,
   getActiveBlocks,
   getActiveFilter,
   getActivePage,
   getState,
   removeBlock,
-  removePage,
+  removeCalendarEvent,
   replaceWorkspace,
   resetWorkspaceEmpty,
   resolveEffectiveTheme,
-  selectPage,
   setActiveFilter,
   setLayoutMode,
   setTheme,
   subscribe,
   toggleBoardCollapsed,
   toggleCalendarCollapsed,
+  toggleCalendarEventDone,
   toggleSidebar,
   undo,
+  updateCalendarEvent,
   updatePageMeta,
   updateSettings
 } from './storage.js';
-import { createMonthlyCalendarElement } from './calendar-widget.js';
+import {
+  createMonthlyCalendarElement,
+  focusCalendarDate,
+  startReminderEngine,
+  toDateKey
+} from './calendar-widget.js';
+import {
+  clearCustomClientId,
+  createGsiButton,
+  deleteEventFromGoogleCalendar,
+  formatMinutesVi,
+  getAccessToken,
+  getGcalStatusSnapshot,
+  loadGoogleCalendarConfig,
+  revokeAccessToken,
+  saveCustomClientId,
+  stopEventNotificationsOnGoogleCalendar,
+  subscribeGcal,
+  syncEventToGoogleCalendar
+} from './google-calendar.js';
 import { createNoteBoardElement, openStickyNoteModal } from './note-board.js';
 import { isWelcomeIntroActive, mountWelcomeIntro } from './welcome-intro.js';
 import { WIDGET_META, createCardElement } from '../widgets/registry.js';
@@ -77,6 +96,7 @@ let isLocked = false;
 let mobileDrawerOpen = false;
 let shellBuilt = false;
 let syncModalCleanup = null;
+let gcalModalCleanup = null;
 let localSavePromptShown = false;
 
 // Stable DOM references to avoid losing focus while typing
@@ -104,7 +124,7 @@ const LENS_ITEMS = [
   { key: 'all', label: 'Tất cả thẻ', glyph: '◈' },
   { key: 'note', label: 'Sổ ghi chú', glyph: '§' },
   { key: 'todo', label: 'Danh sách việc', glyph: '○' },
-  { key: 'schedule', label: 'Thời gian biểu', glyph: '◷' },
+  { key: 'schedule', label: 'Lịch & Thời gian biểu', glyph: '◷' },
   { key: 'counter', label: 'Theo dõi mục tiêu', glyph: '№' },
   { key: 'links', label: 'Trang web hay dùng', glyph: '⌁' }
 ];
@@ -127,11 +147,12 @@ function formatVietnameseDateClock(date = new Date()) {
   return `${getVietnameseGreeting(date)} · ${days[date.getDay()]}, ${dd} Tháng ${mm}`;
 }
 
-function buildTodayGlancePills(blocks, now = new Date()) {
-  if (!Array.isArray(blocks) || blocks.length === 0) return [];
+function buildTodayGlancePills(st, now = new Date()) {
+  const blocks = getActiveBlocks(st);
+  const events = Array.isArray(st?.calendarEvents) ? st.calendarEvents : [];
   const pills = [];
 
-  // 1. Todo count pill (strictly from real user items)
+  // 1. Todo count pill
   let totalTodos = 0;
   let doneTodos = 0;
   for (const blk of blocks) {
@@ -150,25 +171,21 @@ function buildTodayGlancePills(blocks, now = new Date()) {
     });
   }
 
-  // 2. Next schedule slot pill
-  const schedItems = [];
-  for (const blk of blocks) {
-    if (blk.type === 'schedule' && Array.isArray(blk.data?.items)) {
-      for (const it of blk.data.items) {
-        if (it && it.title) schedItems.push(it);
-      }
-    }
-  }
-  if (schedItems.length > 0) {
-    schedItems.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+  // 2. Integrated Calendar & Schedule pill
+  const todayKey = toDateKey(now);
+  const pendingToday = events
+    .filter((ev) => ev.date === todayKey && !ev.done)
+    .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+  if (pendingToday.length > 0) {
     const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    const nextItem = schedItems.find((it) => String(it.time || '') >= nowHHMM);
+    const overdueCount = pendingToday.filter((it) => String(it.time || '') < nowHHMM).length;
+    const nextItem = pendingToday.find((it) => String(it.time || '') >= nowHHMM) || pendingToday[0];
     pills.push({
       iconNode: createIconNode('svg:clock'),
-      text: nextItem
-        ? `Tiếp theo ${nextItem.time} · ${nextItem.title}`
-        : `Hôm nay có ${schedItems.length} lịch`,
-      accent: Boolean(nextItem),
+      text: overdueCount > 0
+        ? `${overdueCount} lịch đến hạn · ${nextItem.title}`
+        : `Tiếp theo ${nextItem.time} · ${nextItem.title}`,
+      accent: true,
       filterKey: 'schedule'
     });
   }
@@ -225,16 +242,6 @@ function showToast(message, actionLabel = null, onAction = null, duration = 5000
 function handleDeleteBlock(blockId) {
   const removed = removeBlock(blockId);
   if (removed) showToast(`Đã xóa "${removed.title}"`, 'Hoàn tác', () => undo());
-}
-
-function handleDeletePage(pageId) {
-  const st = getState();
-  if (st.pages.length <= 1) {
-    showToast('Cần giữ lại ít nhất 1 trang.');
-    return;
-  }
-  const removed = removePage(pageId);
-  if (removed) showToast(`Đã xóa trang "${removed.title}"`, 'Hoàn tác', () => undo());
 }
 
 function syncSidebarClasses(st) {
@@ -301,6 +308,10 @@ function closeModal() {
     syncModalCleanup();
     syncModalCleanup = null;
   }
+  if (gcalModalCleanup) {
+    gcalModalCleanup();
+    gcalModalCleanup = null;
+  }
   clearNode(overlayRoot);
 }
 
@@ -308,6 +319,10 @@ function openModalShell(title, bodyContent) {
   if (syncModalCleanup) {
     syncModalCleanup();
     syncModalCleanup = null;
+  }
+  if (gcalModalCleanup) {
+    gcalModalCleanup();
+    gcalModalCleanup = null;
   }
   closeActivePopover();
   clearNode(overlayRoot);
@@ -365,10 +380,7 @@ function openAddBlockMenu(anchorEl) {
 }
 
 function openCommandPalette() {
-  if (syncModalCleanup) {
-    syncModalCleanup();
-    syncModalCleanup = null;
-  }
+  closeModal();
   closeActivePopover();
   clearNode(overlayRoot);
 
@@ -388,20 +400,20 @@ function openCommandPalette() {
       run: () => addBlock(m.type)
     })),
     {
-      glyph: '◇',
-      label: 'Tạo trang mới',
-      group: 'Trang của tôi',
-      run: () => addPage('Trang mới', '◇')
+      glyph: '◷',
+      label: 'Cài đặt Thông báo & Google Calendar',
+      group: 'Lịch & Nhắc nhở',
+      run: openGoogleCalendarModal
     },
-    ...st.pages.map((p) => ({
-      glyph: p.icon && !p.icon.startsWith('svg:') ? p.icon : '◇',
-      label: `Mở trang: ${p.title}`,
-      group: 'Trang của tôi',
+    {
+      glyph: '◷',
+      label: 'Mở Lịch & Thời gian biểu',
+      group: 'Lịch & Nhắc nhở',
       run: () => {
-        selectPage(p.id);
-        closeMobileDrawer();
+        if (getState().calendarCollapsed) toggleCalendarCollapsed(false);
+        setActiveFilter('schedule');
       }
-    })),
+    },
     ...THEMES.map((t) => ({
       glyph: t.mode === 'dark' ? '☾' : '☀',
       label: `Chế độ ${t.name}`,
@@ -439,7 +451,7 @@ function openCommandPalette() {
     },
     {
       glyph: '◷',
-      label: 'Mở / Thu gọn Lịch tháng',
+      label: 'Mở / Thu gọn Lịch & Thời gian biểu',
       group: 'Bố cục',
       run: () => toggleCalendarCollapsed()
     },
@@ -480,7 +492,7 @@ function openCommandPalette() {
   const searchInput = el('input', {
     type: 'text',
     className: 'lo-palette-input',
-    placeholder: 'Tìm nhanh thẻ, trang, lệnh hoặc đổi Ngày / Đêm...',
+    placeholder: 'Tìm nhanh thẻ, lịch, lệnh hoặc đổi Ngày / Đêm...',
     'aria-label': 'Tìm nhanh'
   });
 
@@ -772,11 +784,11 @@ function openCloudSyncModal() {
             el('div', { className: 'lo-sync-conflict-grid' }, [
               el('div', { className: 'lo-sync-conflict-card' }, [
                 el('strong', { text: 'Trên máy này' }),
-                el('span', { text: `${localSum.pageCount} trang · ${localSum.cardCount} thẻ` })
+                el('span', { text: `${localSum.cardCount} thẻ · ${localSum.eventCount || 0} lịch` })
               ]),
               el('div', { className: 'lo-sync-conflict-card' }, [
                 el('strong', { text: 'Trên đám mây' }),
-                el('span', { text: `${cloudSum.pageCount} trang · ${cloudSum.cardCount} thẻ` })
+                el('span', { text: `${cloudSum.cardCount} thẻ · ${cloudSum.eventCount || 0} lịch` })
               ])
             ]),
             el('div', { className: 'lo-btn-row' }, [
@@ -1052,6 +1064,442 @@ function openCloudSyncModal() {
   });
 }
 
+function openGcalConfirmModal({
+  title = 'Xác nhận thao tác Google Calendar',
+  actionLabel,
+  targetTitle,
+  details = '',
+  itemCount = 1,
+  confirmLabel = 'Xác nhận',
+  danger = false,
+  onConfirm
+}) {
+  closeModal();
+  closeActivePopover();
+  clearNode(overlayRoot);
+
+  const errorBox = el('div', { className: 'lo-gcal-alert', role: 'alert', hidden: true });
+  const confirmBtn = el('button', {
+    type: 'button',
+    className: `lo-btn ${danger ? 'lo-btn-danger' : 'lo-btn-primary'}`,
+    text: confirmLabel
+  });
+  const cancelBtn = el('button', {
+    type: 'button',
+    className: 'lo-btn lo-btn-soft',
+    text: 'Hủy',
+    onClick: closeModal
+  });
+
+  const showError = (err) => {
+    clearNode(errorBox);
+    errorBox.hidden = false;
+    const msg = err?.message || 'Không thể thực hiện thao tác Google Calendar lúc này.';
+    errorBox.appendChild(el('span', { text: msg }));
+    if (err?.status === 401 || msg.includes('401')) {
+      errorBox.appendChild(
+        createGsiButton('Kết nối lại Google Calendar', async () => {
+          try {
+            await getAccessToken({ interactive: true, prompt: 'consent' });
+            errorBox.hidden = true;
+            confirmBtn.click();
+          } catch (reErr) {
+            showError(reErr);
+          }
+        })
+      );
+    }
+  };
+
+  confirmBtn.addEventListener('click', async () => {
+    confirmBtn.disabled = true;
+    cancelBtn.disabled = true;
+    errorBox.hidden = true;
+    try {
+      await onConfirm();
+      closeModal();
+    } catch (err) {
+      showError(err);
+      confirmBtn.disabled = false;
+      cancelBtn.disabled = false;
+    }
+  });
+
+  const backdrop = el('div', {
+    className: 'lo-modal-backdrop',
+    onClick: (e) => {
+      if (e.target === backdrop && !confirmBtn.disabled) closeModal();
+    }
+  }, [
+    el('div', { className: 'lo-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, [
+      el('header', { className: 'lo-modal-head' }, [
+        el('h2', { className: 'lo-modal-title', text: title }),
+        el('button', {
+          type: 'button',
+          className: 'lo-ghost-btn lo-ghost-icon',
+          'aria-label': 'Đóng',
+          onClick: () => {
+            if (!confirmBtn.disabled) closeModal();
+          }
+        }, [createUiIcon('close')])
+      ]),
+      el('div', { className: 'lo-modal-body' }, [
+        el('div', { className: 'lo-gcal-confirm-box' }, [
+          el('div', null, [
+            el('strong', { text: 'Hành động: ' }),
+            el('span', { text: actionLabel })
+          ]),
+          el('div', null, [
+            el('strong', { text: 'Mục tiêu: ' }),
+            el('span', { text: targetTitle })
+          ]),
+          el('div', { className: 'lo-gcal-confirm-meta', text: `Số mục ảnh hưởng trên Google Calendar: ${itemCount} mục` }),
+          details ? el('div', { className: 'lo-gcal-confirm-meta', text: details }) : null
+        ]),
+        errorBox,
+        el('div', { className: 'lo-btn-row', style: { justifyContent: 'flex-end' } }, [cancelBtn, confirmBtn])
+      ])
+    ])
+  ]);
+  overlayRoot.appendChild(backdrop);
+}
+
+function handleSyncEventGcal(ev) {
+  if (!ev) return;
+  const gcalSnap = getGcalStatusSnapshot();
+  if (!gcalSnap.hasClientId) {
+    openGoogleCalendarModal();
+    showToast('Vui lòng cấu hình OAuth Client ID trước khi đồng bộ Google Calendar.');
+    return;
+  }
+  const itemCount = !ev.done && ev.nagEnabled ? 2 : 1;
+  const actionLabel = ev.gcalEventId
+    ? 'Cập nhật lịch nhắc trên Google Calendar'
+    : 'Tạo sự kiện & lịch nhắc lặp lại trên Google Calendar';
+  const details = ev.done
+    ? 'Đánh dấu hoàn thành và tắt toàn bộ nhắc nhở.'
+    : (ev.nagEnabled
+        ? `Báo trước ${formatMinutesVi(ev.remindBeforeMin)} · Nhắc lại mỗi ${formatMinutesVi(ev.nagEveryMin)} cho tới khi bấm Hoàn thành trong LifeOS.`
+        : `Báo trước ${formatMinutesVi(ev.remindBeforeMin)} (không lặp lại).`);
+
+  openGcalConfirmModal({
+    title: 'Đồng bộ Google Calendar',
+    actionLabel,
+    targetTitle: `${ev.time} (${ev.date}) · ${ev.title}`,
+    details,
+    itemCount,
+    confirmLabel: 'Xác nhận đồng bộ',
+    onConfirm: async () => {
+      const result = await syncEventToGoogleCalendar(ev);
+      updateCalendarEvent(ev.id, result, { recordUndo: false, render: true });
+      showToast(`Đã bật nhắc Google Calendar cho "${ev.title}".`);
+    }
+  });
+}
+
+function handleStopEventGcal(ev) {
+  if (!ev || (!ev.gcalEventId && !ev.gcalNagEventId)) return;
+  const gcalSnap = getGcalStatusSnapshot();
+  if (!gcalSnap.hasClientId) {
+    openGoogleCalendarModal();
+    return;
+  }
+  const itemCount = (ev.gcalEventId ? 1 : 0) + (ev.gcalNagEventId ? 1 : 0);
+  openGcalConfirmModal({
+    title: 'Ngừng thông báo Google Calendar',
+    actionLabel: 'Đánh dấu ✅ Đã xong & xóa chuỗi nhắc lặp lại trên Google Calendar',
+    targetTitle: `${ev.time} (${ev.date}) · ${ev.title}`,
+    details: 'Toàn bộ thông báo popup và nhắc lại cho công việc này sẽ ngừng ngay.',
+    itemCount: Math.max(1, itemCount),
+    confirmLabel: 'Xác nhận ngừng nhắc',
+    onConfirm: async () => {
+      const result = await stopEventNotificationsOnGoogleCalendar(ev);
+      updateCalendarEvent(ev.id, result, { recordUndo: false, render: true });
+      showToast(`Đã ngừng toàn bộ thông báo Google Calendar cho "${ev.title}".`);
+    }
+  });
+}
+
+function handleToggleCalendarDone(ev) {
+  if (!ev) return;
+  const updated = toggleCalendarEventDone(ev.id);
+  if (!updated) return;
+  if (updated.done) {
+    if (updated.gcalNeedsStop) {
+      showToast(`Đã hoàn thành "${updated.title}". Đang mở xác nhận tắt nhắc Google Calendar.`);
+      handleStopEventGcal(updated);
+    } else {
+      showToast(`Đã hoàn thành "${updated.title}" — đã ngừng nhắc nhở.`, 'Hoàn tác', () => undo());
+    }
+  } else {
+    showToast(`Đã mở lại lịch "${updated.title}".`);
+    if (updated.gcalEventId) {
+      handleSyncEventGcal(updated);
+    }
+  }
+}
+
+function handleDeleteCalendarEvent(ev) {
+  if (!ev) return;
+  if (ev.gcalEventId || ev.gcalNagEventId) {
+    const itemCount = (ev.gcalEventId ? 1 : 0) + (ev.gcalNagEventId ? 1 : 0);
+    openGcalConfirmModal({
+      title: 'Xóa lịch khỏi LifeOS & Google Calendar',
+      actionLabel: 'Xóa sự kiện và chuỗi nhắc lặp lại trên Google Calendar',
+      targetTitle: `${ev.time} (${ev.date}) · ${ev.title}`,
+      details: 'Sự kiện cũng sẽ được gỡ khỏi trang lịch trong LifeOS.',
+      itemCount: Math.max(1, itemCount),
+      confirmLabel: 'Xác nhận xóa',
+      danger: true,
+      onConfirm: async () => {
+        await deleteEventFromGoogleCalendar(ev);
+        removeCalendarEvent(ev.id);
+        showToast(`Đã xóa "${ev.title}" khỏi LifeOS và Google Calendar.`);
+      }
+    });
+    return;
+  }
+  const removed = removeCalendarEvent(ev.id);
+  if (removed) {
+    showToast(`Đã xóa lịch "${removed.title}"`, 'Hoàn tác', () => undo());
+  }
+}
+
+function openGoogleCalendarModal() {
+  const bodyHost = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '16px' } });
+
+  const renderBody = (snap) => {
+    clearNode(bodyHost);
+    const st = getState();
+    const events = Array.isArray(st?.calendarEvents) ? st.calendarEvents : [];
+    const needStopList = events.filter((ev) => ev.done && ev.gcalNeedsStop);
+    const unsyncedList = events.filter((ev) => !ev.done && !ev.gcalEventId);
+
+    // Connection card
+    const connChildren = [];
+    if (snap.connected) {
+      connChildren.push(
+        el('div', { className: 'lo-security-note', text: 'Đã kết nối Google Calendar thành công. Quyền truy cập chỉ lưu tạm trong bộ nhớ tab hiện tại (tự xóa khi đóng tab hoặc đăng xuất).' }),
+        el('div', { className: 'lo-btn-row' }, [
+          el('button', {
+            type: 'button',
+            className: 'lo-btn lo-btn-soft',
+            text: 'Ngắt kết nối Google Calendar',
+            onClick: () => {
+              revokeAccessToken();
+              showToast('Đã ngắt kết nối Google Calendar.');
+            }
+          })
+        ])
+      );
+    } else if (snap.hasClientId) {
+      const authStatus = el('div', {
+        className: `lo-sync-status${snap.lastError ? ' is-error' : ''}`,
+        text: snap.lastError || 'Kết nối để đẩy công việc sang Google Calendar và tự động nhắc lặp lại tới khi bạn bấm Hoàn thành.'
+      });
+      connChildren.push(
+        el('div', { className: 'lo-security-note', text: 'Bảo mật tối đa: Chỉ xin quyền quản lý sự kiện (calendar.events). Mã truy cập OAuth chỉ giữ trong RAM của trình duyệt, tuyệt đối không lưu ổ cứng.' }),
+        el('div', { className: 'lo-btn-row' }, [
+          createGsiButton('Kết nối Google Calendar', async () => {
+            try {
+              await getAccessToken({ interactive: true });
+              showToast('Đã kết nối Google Calendar.');
+            } catch (err) {
+              authStatus.className = 'lo-sync-status is-error';
+              authStatus.textContent = err.message || 'Không thể kết nối Google Calendar.';
+            }
+          })
+        ]),
+        authStatus
+      );
+    } else {
+      connChildren.push(
+        el('div', { className: 'lo-security-note', text: 'Chưa cấu hình OAuth Web Client ID công khai cho Google Calendar. Bạn vẫn dùng đầy đủ nhắc nhở trong LifeOS + nút mở nhanh Google Calendar ngay trên từng dòng lịch.' }),
+        el('div', { className: 'lo-gcal-links' }, [
+          el('a', { href: snap.clientsUrl, target: '_blank', rel: 'noopener noreferrer', text: '1. Mở trang tạo OAuth Client ID (Google Cloud)' }),
+          el('a', { href: snap.audienceUrl, target: '_blank', rel: 'noopener noreferrer', text: '2. Thêm email dùng thử (nếu gặp lỗi 403)' })
+        ])
+      );
+    }
+
+    // Client ID input (always visible if missing, collapsible if already configured)
+    const cidInput = el('input', {
+      type: 'text',
+      className: 'lo-input',
+      placeholder: '123456789-abc.apps.googleusercontent.com',
+      value: snap.usingCustomClientId ? snap.clientId : '',
+      autocomplete: 'off',
+      'aria-label': 'Google OAuth Web Client ID'
+    });
+    const cidStatus = el('div', { className: 'lo-section-desc' });
+    const cidWrap = el('div', { className: 'lo-field-stack', hidden: snap.hasClientId && !snap.usingCustomClientId }, [
+      el('label', { className: 'lo-label', text: 'Google OAuth Web Client ID (công khai — không nhập Client Secret)' }),
+      cidInput,
+      el('div', { className: 'lo-btn-row' }, [
+        el('button', {
+          type: 'button',
+          className: 'lo-btn lo-btn-primary',
+          text: 'Lưu Client ID',
+          onClick: () => {
+            try {
+              saveCustomClientId(cidInput.value);
+              cidStatus.style.color = 'var(--lo-accent)';
+              cidStatus.textContent = 'Đã lưu Client ID công khai.';
+            } catch (err) {
+              cidStatus.style.color = 'var(--lo-danger)';
+              cidStatus.textContent = err.message;
+            }
+          }
+        }),
+        snap.usingCustomClientId
+          ? el('button', {
+              type: 'button',
+              className: 'lo-btn lo-btn-soft',
+              text: 'Xóa',
+              onClick: () => {
+                clearCustomClientId();
+                cidInput.value = '';
+                cidStatus.textContent = 'Đã gỡ Client ID tùy chỉnh.';
+              }
+            })
+          : null
+      ]),
+      cidStatus
+    ]);
+    if (snap.hasClientId && !snap.usingCustomClientId) {
+      connChildren.push(
+        el('button', {
+          type: 'button',
+          className: 'lo-btn lo-btn-soft',
+          text: 'Cấu hình nâng cao (Client ID)',
+          onClick: () => { cidWrap.hidden = !cidWrap.hidden; }
+        })
+      );
+    }
+    connChildren.push(cidWrap);
+
+    bodyHost.appendChild(el('section', { className: 'lo-section' }, [
+      el('div', { className: 'lo-section-title', text: 'Kết nối Google Calendar' }),
+      ...connChildren
+    ]));
+
+    // Default reminder settings
+    const defaultLeadSel = el('select', {
+      className: 'lo-input',
+      'aria-label': 'Thời gian báo trước mặc định',
+      onChange: () => updateSettings({ defaultRemindBeforeMin: Number(defaultLeadSel.value) || 30 }, { render: false })
+    }, [
+      [5, '5 phút trước hạn'],
+      [15, '15 phút trước hạn'],
+      [30, '30 phút trước hạn'],
+      [60, '1 giờ trước hạn'],
+      [120, '2 giờ trước hạn'],
+      [1440, '1 ngày trước hạn']
+    ].map(([val, lbl]) => el('option', { value: String(val), text: lbl, selected: (st.defaultRemindBeforeMin ?? 30) === val })));
+
+    const defaultNagSel = el('select', {
+      className: 'lo-input',
+      'aria-label': 'Tần suất nhắc lại mặc định',
+      onChange: () => updateSettings({ defaultNagEveryMin: Number(defaultNagSel.value) || 60 }, { render: false })
+    }, [
+      [15, 'Lặp mỗi 15 phút'],
+      [30, 'Lặp mỗi 30 phút'],
+      [60, 'Lặp mỗi 1 giờ'],
+      [120, 'Lặp mỗi 2 giờ'],
+      [1440, 'Lặp mỗi ngày']
+    ].map(([val, lbl]) => el('option', { value: String(val), text: lbl, selected: (st.defaultNagEveryMin ?? 60) === val })));
+
+    const notifToggle = el('button', {
+      type: 'button',
+      className: `lo-toggle${st.browserNotifications ? ' is-on' : ''}`,
+      role: 'switch',
+      'aria-checked': st.browserNotifications ? 'true' : 'false',
+      'aria-label': 'Bật thông báo trên trình duyệt',
+      onClick: async () => {
+        const next = !getState().browserNotifications;
+        if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+          try {
+            const perm = await Notification.requestPermission();
+            if (perm !== 'granted') {
+              showToast('Trình duyệt chưa cấp quyền thông báo. Bạn vẫn sẽ thấy băng nhắc ngay trong trang.');
+              return;
+            }
+          } catch {}
+        }
+        updateSettings({ browserNotifications: next }, { render: false });
+        notifToggle.classList.toggle('is-on', next);
+        notifToggle.setAttribute('aria-checked', next ? 'true' : 'false');
+      }
+    });
+
+    bodyHost.appendChild(el('section', { className: 'lo-section' }, [
+      el('div', { className: 'lo-section-title', text: 'Tùy chỉnh nhắc nhở mặc định' }),
+      el('div', { className: 'lo-field-stack' }, [
+        el('label', { className: 'lo-label', text: 'Báo trước khi gần hạn' }),
+        defaultLeadSel
+      ]),
+      el('div', { className: 'lo-field-stack' }, [
+        el('label', { className: 'lo-label', text: 'Nhắc lại cho đến khi bấm Hoàn thành' }),
+        defaultNagSel
+      ]),
+      el('div', { className: 'lo-field-row' }, [
+        el('div', null, [
+          el('div', { className: 'lo-label', text: 'Thông báo nổi của trình duyệt' }),
+          el('div', { className: 'lo-section-desc', text: 'Hiện thông báo khi gần hạn hoặc quá hạn mà chưa bấm Hoàn thành.' })
+        ]),
+        notifToggle
+      ])
+    ]));
+
+    // Pending actions queue
+    if (needStopList.length > 0) {
+      bodyHost.appendChild(el('section', { className: 'lo-section' }, [
+        el('div', { className: 'lo-section-title', text: `Đã xong — cần tắt nhắc GCal (${needStopList.length})` }),
+        ...needStopList.slice(0, 6).map((ev) =>
+          el('div', { className: 'lo-gcal-item-row' }, [
+            el('div', { className: 'lo-gcal-item-main' }, [
+              el('div', { className: 'lo-gcal-item-title', text: ev.title }),
+              el('div', { className: 'lo-gcal-item-sub', text: `${ev.date} · ${ev.time}` })
+            ]),
+            el('button', {
+              type: 'button',
+              className: 'lo-btn lo-btn-danger',
+              text: 'Tắt nhắc',
+              onClick: () => handleStopEventGcal(ev)
+            })
+          ])
+        )
+      ]));
+    }
+
+    if (unsyncedList.length > 0) {
+      bodyHost.appendChild(el('section', { className: 'lo-section' }, [
+        el('div', { className: 'lo-section-title', text: `Chưa đồng bộ Google Calendar (${unsyncedList.length})` }),
+        ...unsyncedList.slice(0, 6).map((ev) =>
+          el('div', { className: 'lo-gcal-item-row' }, [
+            el('div', { className: 'lo-gcal-item-main' }, [
+              el('div', { className: 'lo-gcal-item-title', text: ev.title }),
+              el('div', { className: 'lo-gcal-item-sub', text: `${ev.date} · ${ev.time} · Trước ${formatMinutesVi(ev.remindBeforeMin)}` })
+            ]),
+            el('button', {
+              type: 'button',
+              className: 'lo-btn lo-btn-soft',
+              text: 'Đồng bộ',
+              onClick: () => handleSyncEventGcal(ev)
+            })
+          ])
+        )
+      ]));
+    }
+  };
+
+  openModalShell('Thông báo & Google Calendar', bodyHost);
+  renderBody(getGcalStatusSnapshot());
+  gcalModalCleanup = subscribeGcal((nextSnap) => {
+    renderBody(nextSnap);
+  });
+}
+
 function openSettingsModal() {
   const st = getState();
   const aiCfg = getAiConfig();
@@ -1291,6 +1739,22 @@ function openSettingsModal() {
       ])
     ]),
     el('section', { className: 'lo-section' }, [
+      el('div', { className: 'lo-section-title', text: 'Thông báo & Google Calendar' }),
+      el('div', {
+        className: 'lo-section-desc',
+        text: getGcalStatusSnapshot().connected
+          ? 'Đã kết nối Google Calendar. Nhắc nhở sẽ lặp lại cho tới khi bạn bấm Hoàn thành trong LifeOS.'
+          : 'Tùy chỉnh thời gian báo trước, nhắc lại liên tục và kết nối Google Calendar.'
+      }),
+      el('div', { className: 'lo-btn-row' }, [
+        el('button', {
+          type: 'button',
+          className: 'lo-btn lo-btn-soft',
+          onClick: openGoogleCalendarModal
+        }, [createUiIcon('bell'), el('span', { text: 'Mở cài đặt thông báo & Google Calendar' })])
+      ])
+    ]),
+    el('section', { className: 'lo-section' }, [
       el('div', { className: 'lo-section-title', text: 'Chế độ Ngày & Đêm' }),
       el('div', { className: 'lo-btn-row' }, [dayModeBtn, nightModeBtn]),
       el('div', { className: 'lo-field-row' }, [
@@ -1466,65 +1930,64 @@ function renderSidebar(st) {
   const activePage = getActivePage(st);
   const activeFilter = getActiveFilter();
   const blocks = activePage?.blocks || [];
+  const allEvents = Array.isArray(st?.calendarEvents) ? st.calendarEvents : [];
+  const unfinishedEventsCount = allEvents.filter((ev) => !ev.done).length;
 
-  // Pages list
+  // Single page strictly ("Trang của tôi")
   clearNode(sbPagesHost);
-  for (const p of st.pages) {
-    const isActive = p.id === activePage.id;
+  if (activePage) {
     const moreBtn = el('button', {
       type: 'button',
       className: 'lo-sb-row-more',
-      title: 'Tùy chọn trang',
-      'aria-label': `Tùy chọn cho trang ${p.title}`,
+      title: 'Đổi biểu tượng trang',
+      'aria-label': `Tùy chọn cho trang ${activePage.title}`,
       onClick: (e) => {
         e.stopPropagation();
         openMenuPopover(moreBtn, [
           {
             label: 'Đổi biểu tượng...',
-            icon: p.icon || '◇',
-            onClick: () => openIconPicker(moreBtn, p.icon, (k) => updatePageMeta(p.id, { icon: k }))
-          },
-          {
-            label: 'Xóa trang',
-            icon: 'ui:trash',
-            danger: true,
-            disabled: st.pages.length <= 1,
-            onClick: () => handleDeletePage(p.id)
+            icon: activePage.icon || '◈',
+            onClick: () => openIconPicker(moreBtn, activePage.icon, (k) => updatePageMeta(activePage.id, { icon: k }))
           }
         ], { align: 'auto' });
       }
     }, [createUiIcon('more')]);
 
-    const wrap = el('div', { className: `lo-sb-page-wrap${isActive ? ' is-active' : ''}` }, [
+    const wrap = el('div', { className: 'lo-sb-page-wrap is-active' }, [
       el('button', {
         type: 'button',
         className: 'lo-sb-item lo-sb-page-btn',
         onClick: () => {
-          selectPage(p.id);
+          setActiveFilter('all');
           closeMobileDrawer();
         }
       }, [
-        el('span', { className: 'lo-sb-icon' }, [createIconNode(p.icon)]),
-        el('span', { className: 'lo-sb-text', text: p.title }),
-        p.blocks.length > 0 ? el('span', { className: 'lo-sb-count', text: String(p.blocks.length) }) : null
+        el('span', { className: 'lo-sb-icon' }, [createIconNode(activePage.icon)]),
+        el('span', { className: 'lo-sb-text', text: activePage.title }),
+        blocks.length > 0 ? el('span', { className: 'lo-sb-count', text: String(blocks.length) }) : null
       ]),
       moreBtn
     ]);
     sbPagesHost.appendChild(wrap);
   }
 
-  // Lens filters scoped to active page
+  // Lens filters scoped to the single workspace page
   clearNode(sbLensHost);
   for (const lens of LENS_ITEMS) {
     const count = lens.key === 'all'
       ? blocks.length
-      : blocks.filter((b) => b.type === lens.key).length;
+      : (lens.key === 'schedule'
+          ? unfinishedEventsCount
+          : blocks.filter((b) => b.type === lens.key).length);
 
     sbLensHost.appendChild(
       el('button', {
         type: 'button',
         className: `lo-sb-item${activeFilter === lens.key ? ' is-active' : ''}`,
         onClick: () => {
+          if (lens.key === 'schedule' && getState().calendarCollapsed) {
+            toggleCalendarCollapsed(false);
+          }
           setActiveFilter(lens.key);
           closeMobileDrawer();
         }
@@ -1579,17 +2042,7 @@ function buildAppShell() {
     el('div', { className: 'lo-sb-scroll' }, [
       el('div', null, [
         el('div', { className: 'lo-sb-head' }, [
-          el('span', { className: 'lo-sb-label', text: 'Trang của tôi' }),
-          el('button', {
-            type: 'button',
-            className: 'lo-sb-mini-add',
-            title: 'Tạo trang mới',
-            'aria-label': 'Tạo trang mới',
-            onClick: () => {
-              addPage('Trang mới', '◇');
-              closeMobileDrawer();
-            }
-          }, [createUiIcon('plus')])
+          el('span', { className: 'lo-sb-label', text: 'Trang của tôi' })
         ]),
         sbPagesHost
       ]),
@@ -1707,7 +2160,7 @@ function buildAppShell() {
   aiInputEl = el('input', {
     type: 'text',
     className: 'lo-ai-input',
-    placeholder: 'Nhắn lệnh cho Gemini con (sửa việc, dời lịch, tóm tắt, lập kế hoạch...)...',
+    placeholder: 'Nhắn lệnh cho Gemini con (thêm lịch, sửa việc, ghi chú, tóm tắt...)...',
     'aria-label': 'Ô nhập yêu cầu trợ lý'
   });
   aiSendBtn = el('button', {
@@ -1766,8 +2219,8 @@ function renderPage(st, meta = {}) {
   const filter = getActiveFilter();
   const visibleBlocks = filter === 'all'
     ? page.blocks
-    : page.blocks.filter((b) => b.type === filter);
-  const staggerAll = !meta.reason || ['select-page', 'add-page', 'filter', 'layout', 'replace', 'reset'].includes(meta.reason);
+    : (filter === 'schedule' ? [] : page.blocks.filter((b) => b.type === filter));
+  const staggerAll = !meta.reason || ['select-page', 'filter', 'layout', 'replace', 'reset'].includes(meta.reason);
 
   if (crumbTitleNode) crumbTitleNode.textContent = page.title;
   if (layoutGridBtn) layoutGridBtn.classList.toggle('is-active', st.layoutMode !== 'stack');
@@ -1795,16 +2248,16 @@ function renderPage(st, meta = {}) {
 
   pageTitleInput.addEventListener('input', () => {
     const val = pageTitleInput.value;
-    if (crumbTitleNode) crumbTitleNode.textContent = val || 'Trang mới';
+    if (crumbTitleNode) crumbTitleNode.textContent = val || 'Trang hôm nay';
     updatePageMeta(page.id, { title: val }, { render: false });
     const activeSbText = sbPagesHost?.querySelector('.lo-sb-page-wrap.is-active .lo-sb-text');
-    if (activeSbText) activeSbText.textContent = val || 'Trang mới';
+    if (activeSbText) activeSbText.textContent = val || 'Trang hôm nay';
   });
 
   pageTitleInput.addEventListener('blur', () => {
     if (!pageTitleInput.value.trim()) {
-      pageTitleInput.value = 'Trang mới';
-      updatePageMeta(page.id, { title: 'Trang mới' }, { render: true });
+      pageTitleInput.value = 'Trang hôm nay';
+      updatePageMeta(page.id, { title: 'Trang hôm nay' }, { render: true });
     }
   });
 
@@ -1821,13 +2274,34 @@ function renderPage(st, meta = {}) {
   pageHost.appendChild(hero);
   syncHeroPills(st);
 
-  // Real-Time Monthly Calendar & Live Day Timeline (always updated every second)
+  if (filter === 'schedule') {
+    const unfinishedCount = (Array.isArray(st.calendarEvents) ? st.calendarEvents : []).filter((e) => !e.done).length;
+    pageHost.appendChild(
+      el('div', { className: 'lo-filter-banner' }, [
+        el('span', { text: `Đang xem: Lịch & Thời gian biểu (${unfinishedCount} việc chưa xong)` }),
+        el('button', {
+          type: 'button',
+          className: 'lo-composer-submit',
+          text: 'Hiện tất cả',
+          onClick: () => setActiveFilter('all')
+        })
+      ])
+    );
+  }
+
+  // Real-Time Monthly Calendar & Integrated Schedule (always live every second)
   const calendarNode = createMonthlyCalendarElement(st, {
-    onDeleteEvent: (ev) => {
-      showToast(`Đã xóa sự kiện "${ev.title}"`, 'Hoàn tác', () => undo());
-    }
+    onDeleteEvent: handleDeleteCalendarEvent,
+    onToggleDone: handleToggleCalendarDone,
+    onSyncGcal: handleSyncEventGcal,
+    onStopGcal: handleStopEventGcal,
+    onOpenGcalModal: openGoogleCalendarModal
   });
   pageHost.appendChild(calendarNode);
+
+  if (filter === 'schedule') {
+    return;
+  }
 
   if (filter !== 'all') {
     const lensObj = LENS_ITEMS.find((l) => l.key === filter);
@@ -1865,7 +2339,7 @@ function renderPage(st, meta = {}) {
       el('section', { className: 'lo-empty', 'aria-label': 'Chọn công cụ thêm thẻ' }, [
         el('p', {
           className: 'lo-empty-lead',
-          text: 'Trang này đang trống. Dán giấy note lên bảng ở trên, chọn công cụ bên dưới để tạo thẻ đầu tiên, hoặc gõ yêu cầu vào ô trợ lý ở cuối màn hình.'
+          text: 'Trang này đang trống. Thêm lịch & việc có nhắc nhở ở bảng Lịch bên trên, dán giấy note lên bảng gỗ, hoặc chọn thẻ công cụ bên dưới.'
         }),
         el('div', { className: 'lo-empty-list' },
           WIDGET_META.map((m, idx) => {
@@ -1888,7 +2362,6 @@ function renderPage(st, meta = {}) {
       ])
     );
   } else if (filter === 'all' && otherBlocks.length === 0 && noteBlocks.length > 0) {
-    // Keep the board as the star while offering 1-click pills for other widgets
     pageHost.appendChild(
       el('div', { className: 'lo-quick-tools', 'aria-label': 'Thêm công cụ khác' }, [
         el('span', { className: 'lo-quick-tools-label', text: 'Thêm thẻ khác:' }),
@@ -1965,9 +2438,8 @@ function renderPage(st, meta = {}) {
 function syncHeroPills(st = getState()) {
   const host = pageHost?.querySelector('.lo-hero-pills');
   if (!host) return;
-  const page = getActivePage(st);
   const filter = getActiveFilter();
-  const glancePills = buildTodayGlancePills(page?.blocks || []);
+  const glancePills = buildTodayGlancePills(st);
   clearNode(host);
   host.hidden = glancePills.length === 0;
   for (const p of glancePills) {
@@ -1976,7 +2448,12 @@ function syncHeroPills(st = getState()) {
         type: 'button',
         className: `lo-hero-pill${p.accent ? ' is-accent' : ''}`,
         title: 'Bấm để lọc nhanh',
-        onClick: () => setActiveFilter(filter === p.filterKey ? 'all' : p.filterKey)
+        onClick: () => {
+          if (p.filterKey === 'schedule' && getState().calendarCollapsed) {
+            toggleCalendarCollapsed(false);
+          }
+          setActiveFilter(filter === p.filterKey ? 'all' : p.filterKey);
+        }
       }, [
         p.iconNode,
         el('span', { className: 'lo-hero-pill-text', text: p.text })
@@ -1997,7 +2474,7 @@ function render(st, meta = { render: true }) {
     !localSavePromptShown &&
     !isLocked &&
     meta.source !== 'cloud' &&
-    ['add-block', 'update-block', 'add-page', 'add-calendar-event'].includes(meta.reason)
+    ['add-block', 'update-block', 'add-calendar-event', 'toggle-calendar-event'].includes(meta.reason)
   ) {
     const snap = getSyncSnapshot();
     if (snap.configAvailable && snap.status === 'signed-out') {
@@ -2076,6 +2553,43 @@ function registerServiceWorker() {
   }
 }
 
+function handleReminderNotify(ev, info) {
+  if (isLocked || isWelcomeIntroActive()) return;
+  const label = info.kind === 'overdue'
+    ? `Quá hạn: ${ev.title} (${ev.time})`
+    : (info.kind === 'due'
+        ? `Đến hạn ngay: ${ev.title} (${ev.time})`
+        : `Sắp hạn (${info.minsDiff}p nữa): ${ev.title} (${ev.time})`);
+
+  showToast(
+    label,
+    '✓ Hoàn thành',
+    () => handleToggleCalendarDone(ev),
+    10_000
+  );
+
+  if (
+    getState().browserNotifications &&
+    typeof Notification !== 'undefined' &&
+    Notification.permission === 'granted'
+  ) {
+    try {
+      const n = new Notification('LifeOS — Nhắc lịch', {
+        body: `${label} · Chỉ ngừng khi bạn bấm Hoàn thành trong LifeOS.`,
+        tag: `lifeos-ev-${ev.id}`,
+        requireInteraction: true
+      });
+      n.onclick = () => {
+        try { window.focus(); } catch {}
+        focusCalendarDate(ev.date);
+        if (getState().calendarCollapsed) toggleCalendarCollapsed(false);
+        setActiveFilter('schedule');
+        n.close();
+      };
+    } catch {}
+  }
+}
+
 subscribe(render);
 bindGlobalShortcuts();
 render(getState(), { render: true });
@@ -2083,8 +2597,21 @@ if (getState().showWelcomeIntro !== false) {
   showWelcomeIntro();
 }
 subscribeSync(updateSyncChip);
+subscribeGcal(() => {
+  // Keep header GCal button status crisp if auth changes without triggering full page re-renders during typing
+  const gcalBtn = pageHost?.querySelector('.lo-cal-gcal-btn');
+  if (gcalBtn) {
+    const connected = getGcalStatusSnapshot().connected;
+    gcalBtn.classList.toggle('is-connected', connected);
+    const lbl = gcalBtn.querySelector('span');
+    if (lbl) lbl.textContent = connected ? 'GCal · Đã kết nối' : 'Google Calendar';
+  }
+});
+loadGoogleCalendarConfig();
 initCloudSync({
   onRemoteApplied: () => showToast('Đã cập nhật dữ liệu mới từ thiết bị khác.')
 });
+startReminderEngine({ onNotifyDue: handleReminderNotify });
 startClock();
 registerServiceWorker();
+
