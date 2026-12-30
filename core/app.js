@@ -1297,6 +1297,7 @@ function openGoogleCalendarModal() {
         className: `lo-sync-status${snap.lastError ? ' is-error' : ''}`,
         text: snap.lastError || 'Kết nối để đẩy công việc sang Google Calendar và tự động nhắc lặp lại tới khi bạn bấm Hoàn thành.'
       });
+      const showAudienceHelp = /access_denied|403/i.test(String(snap.lastError || ''));
       connChildren.push(
         el('div', { className: 'lo-security-note', text: 'Bảo mật tối đa: Chỉ xin quyền quản lý sự kiện (calendar.events). Mã truy cập OAuth chỉ giữ trong RAM của trình duyệt, tuyệt đối không lưu ổ cứng.' }),
         el('div', { className: 'lo-btn-row' }, [
@@ -1310,7 +1311,17 @@ function openGoogleCalendarModal() {
             }
           })
         ]),
-        authStatus
+        authStatus,
+        showAudienceHelp
+          ? el('div', { className: 'lo-gcal-links' }, [
+              el('a', {
+                href: snap.audienceUrl,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                text: 'Thêm email vào Test Users nếu Google báo lỗi 403'
+              })
+            ])
+          : null
       );
     } else {
       connChildren.push(

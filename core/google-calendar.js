@@ -128,8 +128,19 @@ export async function loadGoogleCalendarConfig() {
     }
   } catch {}
   configLoaded = true;
-  if (isGsiScriptLoaded() && getConfiguredClientId()) {
-    initGoogleAuth(getConfiguredClientId());
+  const tryInit = () => {
+    const cid = getConfiguredClientId();
+    if (cid && isGsiScriptLoaded()) {
+      initGoogleAuth(cid);
+    }
+  };
+  if (getConfiguredClientId()) {
+    if (isGsiScriptLoaded()) {
+      tryInit();
+    } else if (typeof window !== 'undefined') {
+      window.addEventListener('load', tryInit, { once: true });
+      window.setTimeout(tryInit, 1500);
+    }
   }
   emitGcal();
   return getGcalStatusSnapshot();
