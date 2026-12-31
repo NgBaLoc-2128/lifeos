@@ -62,6 +62,7 @@ import {
   syncEventToGoogleCalendar
 } from './google-calendar.js';
 import { createNoteBoardElement, openStickyNoteModal } from './note-board.js';
+import { pruneOrphanAttachmentBlobs } from './note-attachments.js';
 import { isWelcomeIntroActive, mountWelcomeIntro } from './welcome-intro.js';
 import { WIDGET_META, createCardElement } from '../widgets/registry.js';
 import {
@@ -353,6 +354,7 @@ function openNoteById(blockId) {
   openStickyNoteModal(blockId, {
     onBeforeOpen: closeModal,
     onDeleteNote: handleDeleteBlock,
+    onToast: (msg) => showToast(msg),
     onClosed: () => render(getState(), { render: true, reason: 'note-board-refresh' })
   });
 }
@@ -2607,4 +2609,7 @@ initCloudSync({
 startReminderEngine({ onNotifyDue: handleReminderNotify });
 startClock();
 registerServiceWorker();
+setTimeout(() => {
+  pruneOrphanAttachmentBlobs(getState()).catch(() => {});
+}, 1500);
 

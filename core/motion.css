@@ -314,6 +314,18 @@
   }
 }
 
+.lo-lightbox-backdrop,
+.lo-attach-modal-backdrop {
+  animation: lo-fade-in 170ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lo-lightbox-img,
+.lo-attach-modal {
+  animation: lo-modal-in 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lo-attach-thumb-wrap {
+  animation: lo-fade-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

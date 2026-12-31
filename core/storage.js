@@ -11,6 +11,8 @@ import {
   uid
 } from './security.js';
 
+import { clearAllAttachmentBlobs } from './note-attachments.js';
+
 const STORAGE_KEY = 'lifeos.workspace.v1';
 const MAX_HISTORY = 30;
 
@@ -161,8 +163,13 @@ export function removePage() {
 function defaultDataFor(type, partial) {
   const p = partial && typeof partial === 'object' ? partial : {};
   switch (type) {
-    case 'note':
-      return { text: typeof p.text === 'string' ? p.text : '' };
+    case 'note': {
+      const out = { text: typeof p.text === 'string' ? p.text : '' };
+      if (Array.isArray(p.attachments) && p.attachments.length > 0) {
+        out.attachments = p.attachments;
+      }
+      return out;
+    }
     case 'todo':
       return { items: Array.isArray(p.items) ? p.items : [] };
     case 'schedule':
@@ -464,6 +471,7 @@ export function resetWorkspaceEmpty() {
   activeFilter = 'all';
   undoStack.length = 0;
   redoStack.length = 0;
+  clearAllAttachmentBlobs().catch(() => {});
   notify({ render: true, reason: 'reset' });
 }
 

@@ -225,11 +225,103 @@ export function extractDomain(href) {
   }
 }
 
+const ALLOWED_ATTACHMENT_KINDS = new Set(['image', 'file', 'folder']);
+const MAX_NOTE_ATTACHMENTS = 24;
+const MAX_FOLDER_ENTRIES = 120;
+const MAX_THUMB_DATA_URL_LEN = 24000;
+const SAFE_THUMB_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+
+export function sanitizeNoteAttachments(rawList) {
+  const list = Array.isArray(rawList) ? rawList.slice(0, MAX_NOTE_ATTACHMENTS) : [];
+  const seenIds = new Set();
+  const out = [];
+
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const kind = ALLOWED_ATTACHMENT_KINDS.has(raw.kind) ? raw.kind : 'file';
+    const name = clampStr(raw.name, 180, '').trim();
+    if (!name) continue;
+    let id = clampStr(raw.id, 64, '').trim();
+    if (!id || seenIds.has(id)) id = uid(kind === 'image' ? 'img' : (kind === 'folder' ? 'fld' : 'fil'));
+    seenIds.add(id);
+
+    const mime = clampStr(raw.mime, 100, '').trim();
+    const size = clampNum(raw.size, 0, 0, 5e9);
+    const addedAt = clampNum(raw.addedAt, 0, 0, 9e15);
+    const stored = raw.stored === undefined ? true : Boolean(raw.stored);
+
+    if (kind === 'image') {
+      const rawThumb = typeof raw.thumb === 'string' ? raw.thumb.trim() : '';
+      const thumb = (rawThumb.length <= MAX_THUMB_DATA_URL_LEN && SAFE_THUMB_DATA_URL_RE.test(rawThumb))
+        ? rawThumb
+        : '';
+      out.push({
+        id,
+        kind: 'image',
+        name,
+        mime: mime || 'image/png',
+        size,
+        addedAt,
+        stored,
+        width: clampInt(raw.width, 0, 0, 40000),
+        height: clampInt(raw.height, 0, 0, 40000),
+        thumb
+      });
+    } else if (kind === 'folder') {
+      const rawEntries = Array.isArray(raw.entries) ? raw.entries.slice(0, MAX_FOLDER_ENTRIES) : [];
+      const seenEntryIds = new Set();
+      const entries = [];
+      for (const e of rawEntries) {
+        if (!e || typeof e !== 'object') continue;
+        const entryName = clampStr(e.name, 180, '').trim();
+        if (!entryName) continue;
+        let entryId = clampStr(e.id, 64, '').trim();
+        if (!entryId || seenEntryIds.has(entryId)) entryId = uid('fe');
+        seenEntryIds.add(entryId);
+        entries.push({
+          id: entryId,
+          path: clampStr(e.path, 260, entryName).trim() || entryName,
+          name: entryName,
+          mime: clampStr(e.mime, 100, '').trim() || 'application/octet-stream',
+          size: clampNum(e.size, 0, 0, 5e9),
+          stored: e.stored === undefined ? true : Boolean(e.stored)
+        });
+      }
+      out.push({
+        id,
+        kind: 'folder',
+        name,
+        mime: 'inode/directory',
+        size,
+        fileCount: clampInt(raw.fileCount, entries.length, 0, 100000),
+        addedAt,
+        stored,
+        entries
+      });
+    } else {
+      out.push({
+        id,
+        kind: 'file',
+        name,
+        mime: mime || 'application/octet-stream',
+        size,
+        addedAt,
+        stored
+      });
+    }
+  }
+  return out;
+}
+
 function sanitizeBlockData(type, rawData) {
   const d = rawData && typeof rawData === 'object' ? rawData : {};
   switch (type) {
-    case 'note':
-      return { text: clampStr(d.text, 50000, '') };
+    case 'note': {
+      const attachments = sanitizeNoteAttachments(d.attachments);
+      const out = { text: clampStr(d.text, 50000, '') };
+      if (attachments.length > 0) out.attachments = attachments;
+      return out;
+    }
     case 'todo': {
       const rawItems = Array.isArray(d.items) ? d.items.slice(0, 300) : [];
       const items = rawItems
@@ -832,6 +924,17 @@ export async function wipeDeviceData() {
     try {
       const regs = await navigator.serviceWorker.getRegistrations();
       await Promise.all(regs.map((r) => r.unregister()));
+    } catch {}
+  }
+
+  if (typeof indexedDB !== 'undefined' && indexedDB?.deleteDatabase) {
+    try {
+      await new Promise((resolve) => {
+        const req = indexedDB.deleteDatabase('lifeos-attachments-v1');
+        req.onsuccess = () => resolve();
+        req.onerror = () => resolve();
+        req.onblocked = () => resolve();
+      });
     } catch {}
   }
 }
