@@ -24,7 +24,7 @@ import { renderLinksWidget } from './links.js';
 export const WIDGET_META = [
   { type: 'note', glyph: '§', name: 'Sổ ghi chú', desc: 'Viết nháp, lưu ý tưởng hoặc kiến thức nhanh' },
   { type: 'todo', glyph: '○', name: 'Danh sách việc', desc: 'Các việc cần làm, bấm đánh dấu khi hoàn thành' },
-  { type: 'counter', glyph: '№', name: 'Theo dõi mục tiêu', desc: 'Đếm tiến độ hằng ngày (trang sách, buổi tập, ly nước...)' },
+  { type: 'counter', glyph: '№', name: 'Theo dõi mục tiêu', desc: 'Chu kỳ ngày/tuần/tháng, hạn chót, chuỗi duy trì và mốc tiến độ' },
   { type: 'links', glyph: '⌁', name: 'Trang web hay dùng', desc: 'Lưu các đường dẫn thường mở để bấm vào nhanh' }
 ];
 
@@ -71,7 +71,7 @@ export function createCardElement(block, callbacks = {}) {
   const renderer = RENDERERS[block.type];
   if (!renderer) return null;
 
-  const { badge, body, menuExtras = [] } = renderer(block);
+  const { badge, body, menuExtras = [], cardClass = '' } = renderer(block, callbacks);
   const allBlocks = getActiveBlocks();
   const idx = allBlocks.findIndex((b) => b.id === block.id);
   const isFirst = idx <= 0;
@@ -199,7 +199,7 @@ export function createCardElement(block, callbacks = {}) {
 
   const headEl = el('header', { className: 'lo-card-head' }, headChildren);
   const card = el('article', {
-    className: 'lo-card',
+    className: `lo-card${cardClass ? ` ${cardClass}` : ''}`,
     dataset: { blockId: block.id, span: block.span, type: block.type, priority }
   }, [headEl, body]);
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lifeos-shell-v16';
+const CACHE_NAME = 'lifeos-shell-v17';
 const APP_SHELL = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const APP_SHELL = [
   './core/motion.css',
   './core/security.js',
   './core/icons.js',
+  './core/goal-tracker.js',
   './core/storage.js',
   './core/welcome-intro.js',
   './core/calendar-widget.js',

@@ -326,6 +326,24 @@
   animation: lo-fade-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.lo-goal-modal-backdrop {
+  animation: lo-fade-in 170ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lo-goal-modal {
+  animation: lo-modal-in 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lo-goal-track .lo-progress-fill.is-just-completed::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.55) 50%, transparent 100%);
+  animation: lo-goal-shimmer 780ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+@keyframes lo-goal-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
