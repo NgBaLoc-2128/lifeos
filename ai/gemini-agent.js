@@ -15,11 +15,19 @@ import {
   clampStr,
   extractDomain,
   getLocalDateKey,
+  sanitizeDateKey,
   sanitizeHttpsUrl,
   sanitizeTime,
   sanitizeUrl,
   uid
 } from '../core/security.js';
+import {
+  applyGoalDelta,
+  computeGoalStats,
+  formatGoalNum,
+  getCycleMeta,
+  setGoalValue
+} from '../core/goal-tracker.js';
 import {
   addBlock,
   addCalendarEvent,
@@ -110,6 +118,7 @@ const NON_CACHEABLE_OPS = new Set([
 const COMPACT_SYSTEM_PROMPT =
   'Bạn là Gemini con của LifeOS (1 trang duy nhất, Thời gian biểu tích hợp trong Lịch). Trả lời tiếng Việt ngắn gọn ở "r", thao tác ở "a" (rỗng nếu chỉ hỏi/tóm tắt). ' +
   'Dùng id có sẵn trong Ctx.b khi sửa thẻ hoặc Ctx.ev khi sửa/xong/xóa lịch. add_schedule nhận tm="HH:MM", t="Tên", pl="Nơi", dt="YYYY-MM-DD" (mặc định hôm nay), rmin=phút báo trước. ' +
+  'create_block/set_counter cho mục tiêu nhận g=mục tiêu, u=đơn vị, cy=once|daily|weekly|monthly, dl="YYYY-MM-DD"; adjust_counter nhận n=số cộng/trừ, nt=ghi chú ngắn. ' +
   'set_theme: sand-moss|warm-wood; resize_block: t=sm|md|lg; set_priority: t=none|low|medium|high; update_note: m="replace" hoặc bỏ trống để nối thêm; toggle_todo/toggle_schedule: d=true|false.';
 
 const COMPACT_PLAN_SCHEMA = {
@@ -133,6 +142,9 @@ const COMPACT_PLAN_SCHEMA = {
           u: { type: ['string', 'null'] },
           n: { type: ['number', 'null'] },
           g: { type: ['number', 'null'] },
+          cy: { type: ['string', 'null'], enum: ['once', 'daily', 'weekly', 'monthly', null] },
+          dl: { type: ['string', 'null'] },
+          nt: { type: ['string', 'null'] },
           d: { type: ['boolean', 'null'] },
           it: { type: ['array', 'null'], items: { type: 'string' } }
         },
@@ -364,7 +376,7 @@ function extractLeadMinutesFromText(raw) {
   return clampInt(val, 30, 0, 40320);
 }
 
-function buildWorkspaceSummary(kind = 'all') {
+function buildWorkspaceSummary(kind = 'all', opts = {}) {
   const st = getState();
   const blocks = getActiveBlocks(st);
   const page = getActivePage(st);
@@ -411,12 +423,26 @@ function buildWorkspaceSummary(kind = 'all') {
 
   if (kind === 'counter') {
     if (counters.length === 0) return 'Chưa có thẻ Theo dõi mục tiêu nào.';
-    const parts = counters.slice(0, 4).map((c) => {
-      const { value = 0, target = 0, unit = '' } = c.data;
-      const u = unit ? ` ${unit}` : '';
-      return `${c.title}: ${target > 0 ? `${value}/${target}${u}` : `${value}${u}`}`;
+    const detailed = counters.map((c) => ({ c, stats: computeGoalStats(c.data) }));
+    const slowList = detailed.filter((x) => x.stats.deadlineInfo && ['behind', 'at-risk', 'overdue'].includes(x.stats.deadlineInfo.status));
+    if (opts.onlySlow) {
+      if (slowList.length === 0) {
+        return 'Hiện không có mục tiêu nào bị chậm tiến độ hoặc quá hạn.';
+      }
+      const parts = slowList.slice(0, 5).map(({ c, stats }) => `${c.title}: ${stats.deadlineInfo.label}`);
+      return `Mục tiêu cần chú ý (${slowList.length}) — ${parts.join(' · ')}.`;
+    }
+    const parts = detailed.slice(0, 5).map(({ c, stats }) => {
+      const u = stats.data.unit ? ` ${stats.data.unit}` : '';
+      const ratio = stats.target > 0
+        ? `${formatGoalNum(stats.effectiveValue)}/${formatGoalNum(stats.target)}${u} (${Math.round(stats.pct)}%)`
+        : `${formatGoalNum(stats.effectiveValue)}${u}`;
+      const cy = stats.data.cycle && stats.data.cycle !== 'once' ? ` [${getCycleMeta(stats.data.cycle).short}]` : '';
+      const stStr = stats.currentStreak > 0 ? ` · chuỗi ${stats.currentStreak} ${stats.streakUnit}` : '';
+      const dlStr = stats.deadlineInfo ? ` · ${stats.deadlineInfo.label}` : '';
+      return `${c.title}${cy}: ${ratio}${stStr}${dlStr}`;
     });
-    return `Tiến độ mục tiêu — ${parts.join(' · ')}.`;
+    return `Tiến độ mục tiêu — ${parts.join(' | ')}.`;
   }
 
   const segs = [];
@@ -429,8 +455,9 @@ function buildWorkspaceSummary(kind = 'all') {
   }
   if (counters.length > 0) {
     const c = counters[0];
-    const u = c.data.unit ? ` ${c.data.unit}` : '';
-    segs.push(`${c.title} ${c.data.target > 0 ? `${c.data.value}/${c.data.target}${u}` : `${c.data.value}${u}`}`);
+    const stats = computeGoalStats(c.data);
+    const u = stats.data.unit ? ` ${stats.data.unit}` : '';
+    segs.push(`${c.title} ${stats.target > 0 ? `${formatGoalNum(stats.effectiveValue)}/${formatGoalNum(stats.target)}${u}` : `${formatGoalNum(stats.effectiveValue)}${u}`}`);
   }
   return `Tóm tắt "${page?.title || 'Trang hôm nay'}": ${segs.join(' · ')}.`;
 }
@@ -464,8 +491,9 @@ function parseSingleOfflineClause(rawText) {
   if (/(lich tiep theo|lich sap toi|co lich gi|may gio co lich|lich hom nay)/.test(n) && !/(them|tao|xoa|doi|sua)/.test(n)) {
     return { reply: buildWorkspaceSummary('schedule'), actions: [], confidence: 'high' };
   }
-  if (/(tien do muc tieu|muc tieu den dau|doc duoc bao nhieu|kiem tra muc tieu)/.test(n)) {
-    return { reply: buildWorkspaceSummary('counter'), actions: [], confidence: 'high' };
+  if (/(muc tieu nao.*cham|cham tien do|qua han|chuoi muc tieu|streak|tien do muc tieu|muc tieu den dau|doc duoc bao nhieu|kiem tra muc tieu)/.test(n) && !/^(tao|them)\s+muc tieu/.test(n)) {
+    const onlySlow = /(cham|tre|qua han|can tang toc)/.test(n);
+    return { reply: buildWorkspaceSummary('counter', { onlySlow }), actions: [], confidence: 'high' };
   }
 
   // Layout & filter controls
@@ -720,6 +748,74 @@ function parseSingleOfflineClause(rawText) {
     }
   }
 
+  // Create goal naturally: "Tạo mục tiêu tập gym 4 buổi/tuần", "Tạo mục tiêu đọc sách 20 trang mỗi ngày", "Tạo mục tiêu khóa học 40 bài hạn 30/06"
+  const createGoalMatch = text.match(/^(?:tạo|tao|thêm|them)\s+(?:thẻ\s+|the\s+)?(?:mục tiêu|muc tieu)\s+(.+?)\s+(\d+(?:[.,]\d+)?)\s*([^\d,;\/]+?)?(?:\s*(?:\/|mỗi\s+|moi\s+|hàng\s+|hang\s+|hằng\s+)(ngày|ngay|tuần|tuan|tháng|thang))?(?:\s+(?:hạn|han|trước|truoc|deadline)\s+(\d{4}-\d{2}-\d{2}|\d{1,2}[\/-]\d{1,2}(?:[\/-]\d{2,4})?))?$/i);
+  if (createGoalMatch) {
+    const rawGoalTitle = createGoalMatch[1].trim().replace(/^(là|la|:|-)\s*/i, '').slice(0, 100);
+    const goalTitle = rawGoalTitle ? rawGoalTitle.charAt(0).toUpperCase() + rawGoalTitle.slice(1) : '';
+    const goalTarget = clampNum(createGoalMatch[2].replace(',', '.'), 0, 0, 1e8);
+    let unitRaw = (createGoalMatch[3] || '').trim();
+    const cycleToken = norm(createGoalMatch[4] || '');
+    let cycle = 'once';
+    if (/^(ngay)$/.test(cycleToken)) cycle = 'daily';
+    else if (/^(tuan)$/.test(cycleToken)) cycle = 'weekly';
+    else if (/^(thang)$/.test(cycleToken)) cycle = 'monthly';
+    else if (/(moi ngay|hang ngay|\/ngay)$/.test(norm(unitRaw))) {
+      cycle = 'daily';
+      unitRaw = unitRaw.replace(/\s*(?:\/|mỗi|moi|hằng|hang)\s*(?:ngày|ngay)$/i, '').trim();
+    } else if (/(moi tuan|hang tuan|\/tuan)$/.test(norm(unitRaw))) {
+      cycle = 'weekly';
+      unitRaw = unitRaw.replace(/\s*(?:\/|mỗi|moi|hằng|hang)\s*(?:tuần|tuan)$/i, '').trim();
+    } else if (/(moi thang|hang thang|\/thang)$/.test(norm(unitRaw))) {
+      cycle = 'monthly';
+      unitRaw = unitRaw.replace(/\s*(?:\/|mỗi|moi|hằng|hang)\s*(?:tháng|thang)$/i, '').trim();
+    }
+
+    let deadline = null;
+    const rawDl = (createGoalMatch[5] || '').trim();
+    if (rawDl) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawDl)) {
+        deadline = sanitizeDateKey(rawDl);
+      } else {
+        const dm = rawDl.match(/^(\d{1,2})[\/-](\d{1,2})(?:[\/-](\d{2,4}))?$/);
+        if (dm) {
+          const nowD = new Date();
+          const day = String(Number(dm[1])).padStart(2, '0');
+          const mon = String(Number(dm[2])).padStart(2, '0');
+          let yr = dm[3] ? Number(dm[3]) : nowD.getFullYear();
+          if (yr < 100) yr += 2000;
+          const candidate = sanitizeDateKey(`${yr}-${mon}-${day}`);
+          if (candidate) {
+            if (!dm[3] && candidate < getLocalDateKey(nowD)) {
+              deadline = sanitizeDateKey(`${yr + 1}-${mon}-${day}`) || candidate;
+            } else {
+              deadline = candidate;
+            }
+          }
+        }
+      }
+    }
+
+    if (goalTitle && goalTarget > 0) {
+      const cyLabel = cycle !== 'once' ? ` (${getCycleMeta(cycle).label.toLowerCase()})` : '';
+      const dlLabel = deadline ? `, hạn ${deadline}` : '';
+      return {
+        reply: `Đã tạo mục tiêu "${goalTitle}": ${formatGoalNum(goalTarget)}${unitRaw ? ` ${unitRaw}` : ''}${cyLabel}${dlLabel}.`,
+        actions: [{
+          type: 'create_block',
+          bt: 'counter',
+          t: goalTitle,
+          g: goalTarget,
+          u: unitRaw || undefined,
+          cy: cycle !== 'once' ? cycle : undefined,
+          dl: deadline || undefined,
+          m: 'md'
+        }],
+        confidence: 'high'
+      };
+    }
+  }
+
   const setTargetMatch = text.match(/^(?:đặt|dat|sửa|sua|đổi|doi)\s+(?:mục tiêu|muc tieu)\s+(?:cho\s+|của\s+|cua\s+)?(.*?)\s*(?:thành|thanh|là|la|:|=)\s*(\d+(?:[.,]\d+)?)\s*([^\d,;]*)$/i);
   if (setTargetMatch) {
     const hint = setTargetMatch[1].trim();
@@ -735,7 +831,21 @@ function parseSingleOfflineClause(rawText) {
     }
   }
 
-  // Adjust counter (+ / -)
+  // Adjust counter (+ / -) or natural Vietnamese logging ("Hôm nay đọc thêm 15 trang sách", "Thêm 2 buổi tập gym")
+  const natLogMatch = text.match(/^(?:hôm nay|hom nay)?\s*(?:đọc thêm|doc them|học thêm|hoc them|uống thêm|uong them|chạy thêm|chay them|tập thêm|tap them|làm thêm|lam them|hoàn thành thêm|hoan thanh them|thêm|them|đã làm|da lam|ghi nhận|ghi nhan)\s+(\d+(?:[.,]\d+)?)\s*(.*)$/i);
+  if (natLogMatch) {
+    const amount = Number(natLogMatch[1].replace(',', '.'));
+    const fullHint = `${text.replace(/^(?:hôm nay|hom nay)\s*/i, '')}`.replace(/(\d+(?:[.,]\d+)?)/, '').replace(/\b(them|thêm|da lam|đã làm|ghi nhan|ghi nhận|vao|vào|cho|don vi|đơn vị)\b/gi, '').trim();
+    const counterBlk = findBlockByHint(blocks, fullHint || natLogMatch[2].trim(), 'counter');
+    if (counterBlk && Number.isFinite(amount) && amount > 0) {
+      return {
+        reply: `Đã cộng +${formatGoalNum(amount)} cho "${counterBlk.title}".`,
+        actions: [{ type: 'adjust_counter', id: counterBlk.id, n: amount, nt: text.slice(0, 80) }],
+        confidence: 'high'
+      };
+    }
+  }
+
   const incMatch = text.match(/^(tăng|tang|cộng|cong|giảm|giam|trừ|tru|\+|-)\s+(.+)$/i);
   if (incMatch) {
     const isMinus = /^(giảm|giam|trừ|tru|-)$/i.test(incMatch[1]);
@@ -978,7 +1088,16 @@ function buildCompactContext(state) {
       } else if (b.type === 'todo' && Array.isArray(b.data?.items)) {
         entry.it = b.data.items.slice(0, 20).map((x) => `${x.done ? 1 : 0}:${x.text}`);
       } else if (b.type === 'counter' && b.data) {
-        entry.v = { v: b.data.value, g: b.data.target, u: b.data.unit };
+        const stats = computeGoalStats(b.data);
+        entry.v = {
+          v: stats.effectiveValue,
+          g: stats.target,
+          u: stats.data.unit,
+          ...(stats.data.cycle && stats.data.cycle !== 'once' ? { cy: stats.data.cycle } : {}),
+          ...(stats.data.deadline ? { dl: stats.data.deadline } : {}),
+          ...(stats.currentStreak > 0 ? { st: stats.currentStreak } : {}),
+          ...(stats.deadlineInfo ? { pace: stats.deadlineInfo.status } : {})
+        };
       } else if (b.type === 'links' && Array.isArray(b.data?.items)) {
         entry.it = b.data.items.slice(0, 15).map((x) => `${x.label}|${extractDomain(x.url)}`);
       }
@@ -1052,6 +1171,9 @@ function normalizeAction(raw) {
     u: raw.u ?? raw.url ?? raw.unit ?? '',
     n: raw.n ?? raw.delta ?? raw.value,
     g: raw.g ?? raw.target,
+    cy: raw.cy ?? raw.cycle ?? '',
+    dl: raw.dl ?? raw.deadline ?? '',
+    nt: raw.nt ?? raw.note ?? '',
     d: raw.d !== undefined ? raw.d : raw.done,
     it: Array.isArray(raw.it) ? raw.it : (Array.isArray(raw.items) ? raw.items : null),
     rawData: raw.data && typeof raw.data === 'object' ? raw.data : null
@@ -1240,8 +1362,11 @@ function executeValidatedActions(actions) {
           if (act.n !== undefined && act.n !== null && data.value === undefined) data.value = clampNum(act.n, 0, -1e8, 1e8);
           if (act.g !== undefined && act.g !== null && data.target === undefined) data.target = clampNum(act.g, 0, 0, 1e8);
           if (act.u && data.unit === undefined) data.unit = clampStr(act.u, 32, '').trim();
+          if (['daily', 'weekly', 'monthly'].includes(act.cy)) data.cycle = act.cy;
+          const safeDl = sanitizeDateKey(act.dl);
+          if (safeDl) data.deadline = safeDl;
         }
-        const validSpan = ['sm', 'md', 'lg'].includes(act.m) ? act.m : (type === 'counter' ? 'sm' : 'md');
+        const validSpan = ['sm', 'md', 'lg'].includes(act.m) ? act.m : 'md';
         const defaultIcon = { note: '§', todo: '○', counter: '№', links: '⌁' }[type];
         addBlock(type, {
           title: clampStr(act.t, 100, ''),
@@ -1480,7 +1605,7 @@ function executeValidatedActions(actions) {
         if (target) {
           const delta = clampNum(act.n, 0, -1e6, 1e6);
           updateBlock(target.id, (blk) => {
-            blk.data.value = clampNum(Number((blk.data.value + delta).toFixed(4)), 0, -1e8, 1e8);
+            blk.data = applyGoalDelta(blk.data, delta, { note: act.nt || '' });
             return blk;
           });
           count += 1;
@@ -1491,16 +1616,34 @@ function executeValidatedActions(actions) {
         const target = resolveTargetBlock(act, 'counter');
         if (target) {
           updateBlock(target.id, (blk) => {
-            if (act.n !== undefined && act.n !== null && act.n !== '') {
-              blk.data.value = clampNum(act.n, blk.data.value, -1e8, 1e8);
-            }
+            let nextData = blk.data && typeof blk.data === 'object' ? { ...blk.data } : { value: 0, step: 1, target: 0, unit: '' };
             if (act.g !== undefined && act.g !== null && act.g !== '') {
-              blk.data.target = clampNum(act.g, blk.data.target, 0, 1e8);
+              nextData.target = clampNum(act.g, nextData.target, 0, 1e8);
             }
             const nextUnit = act.u || act.pl;
             if (typeof nextUnit === 'string' && nextUnit.trim()) {
-              blk.data.unit = clampStr(nextUnit, 32, '').trim();
+              nextData.unit = clampStr(nextUnit, 32, '').trim();
             }
+            if (['once', 'daily', 'weekly', 'monthly'].includes(act.cy)) {
+              if (act.cy === 'once') {
+                delete nextData.cycle;
+                delete nextData.periodKey;
+              } else {
+                nextData.cycle = act.cy;
+              }
+            }
+            if (act.dl !== undefined && act.dl !== null) {
+              const safeDl = sanitizeDateKey(act.dl);
+              if (safeDl) nextData.deadline = safeDl;
+              else if (act.dl === '') delete nextData.deadline;
+            }
+            if (act.n !== undefined && act.n !== null && act.n !== '') {
+              nextData = setGoalValue(nextData, act.n, {
+                note: act.nt || '',
+                isReset: Number(act.n) === 0
+              });
+            }
+            blk.data = nextData;
             return blk;
           });
           count += 1;

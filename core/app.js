@@ -28,6 +28,7 @@ import {
   replaceWorkspace,
   resetWorkspaceEmpty,
   resolveEffectiveTheme,
+  rolloverGoalBlocks,
   setActiveFilter,
   setLayoutMode,
   setTheme,
@@ -41,6 +42,7 @@ import {
   updatePageMeta,
   updateSettings
 } from './storage.js';
+import { computeGoalStats, formatGoalNum } from './goal-tracker.js';
 import {
   createMonthlyCalendarElement,
   focusCalendarDate,
@@ -196,13 +198,16 @@ function buildTodayGlancePills(st, now = new Date()) {
   const counters = blocks.filter((b) => b.type === 'counter' && b.data);
   const featuredCounter = counters.find((c) => Number(c.data.target) > 0) || counters.find((c) => Number(c.data.value) !== 0);
   if (featuredCounter) {
-    const { value = 0, target = 0, unit = '' } = featuredCounter.data;
-    const unitSuffix = unit ? ` ${unit}` : '';
-    const ratio = target > 0 ? `${value}/${target}${unitSuffix}` : `${value}${unitSuffix}`;
+    const stats = computeGoalStats(featuredCounter.data);
+    const unitSuffix = stats.data.unit ? ` ${stats.data.unit}` : '';
+    const ratio = stats.target > 0
+      ? `${formatGoalNum(stats.effectiveValue)}/${formatGoalNum(stats.target)}${unitSuffix}`
+      : `${formatGoalNum(stats.effectiveValue)}${unitSuffix}`;
+    const streakSuffix = stats.currentStreak >= 2 ? ` · ${stats.currentStreak} ${stats.streakUnit}` : '';
     pills.push({
       iconNode: createIconNode('svg:book'),
-      text: `${featuredCounter.title} ${ratio}`,
-      accent: target > 0 && value >= target,
+      text: `${featuredCounter.title} ${ratio}${streakSuffix}`,
+      accent: stats.isCompleted,
       filterKey: 'counter'
     });
   }
@@ -2386,7 +2391,19 @@ function renderPage(st, meta = {}) {
   } else {
     const grid = el('div', { className: `lo-grid${st.layoutMode === 'stack' ? ' is-stack' : ''}` });
     otherBlocks.forEach((blk, idx) => {
-      const card = createCardElement(blk, { onDelete: handleDeleteBlock });
+      const card = createCardElement(blk, {
+        onDelete: handleDeleteBlock,
+        onToast: (msg, actionLabel, onAction, duration) => showToast(msg, actionLabel, onAction, duration),
+        onJumpCalendar: (dateKey) => {
+          if (dateKey) focusCalendarDate(dateKey);
+          if (getState().calendarCollapsed) toggleCalendarCollapsed(false);
+          setActiveFilter('schedule');
+          requestAnimationFrame(() => {
+            const calEl = document.querySelector('.lo-cal-card');
+            if (calEl) calEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        }
+      });
       if (!card) return;
       if (staggerAll) {
         card.classList.add('is-stagger-in');
@@ -2515,7 +2532,15 @@ function bindGlobalShortcuts() {
 }
 
 function startClock() {
+  let lastDayKey = toDateKey(new Date());
   const tick = () => {
+    const now = new Date();
+    const curDayKey = toDateKey(now);
+    if (curDayKey !== lastDayKey) {
+      lastDayKey = curDayKey;
+      const rolled = rolloverGoalBlocks(now);
+      if (rolled > 0) render(getState(), { render: true, reason: 'midnight-rollover' });
+    }
     if (heroDateNode) heroDateNode.textContent = formatVietnameseDateClock();
     applyThemeToDocument(getState());
   };
@@ -2587,6 +2612,7 @@ function handleReminderNotify(ev, info) {
 
 subscribe(render);
 bindGlobalShortcuts();
+rolloverGoalBlocks();
 render(getState(), { render: true });
 if (getState().showWelcomeIntro !== false) {
   showWelcomeIntro();

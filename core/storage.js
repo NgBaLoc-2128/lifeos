@@ -12,6 +12,7 @@ import {
 } from './security.js';
 
 import { clearAllAttachmentBlobs } from './note-attachments.js';
+import { getPeriodKey, syncGoalPeriod } from './goal-tracker.js';
 
 const STORAGE_KEY = 'lifeos.workspace.v1';
 const MAX_HISTORY = 30;
@@ -174,13 +175,32 @@ function defaultDataFor(type, partial) {
       return { items: Array.isArray(p.items) ? p.items : [] };
     case 'schedule':
       return { items: Array.isArray(p.items) ? p.items : [] };
-    case 'counter':
-      return {
+    case 'counter': {
+      const cycle = ['once', 'daily', 'weekly', 'monthly'].includes(p.cycle) ? p.cycle : 'once';
+      const now = new Date();
+      const out = {
         value: Number.isFinite(Number(p.value)) ? Number(p.value) : 0,
         step: Number.isFinite(Number(p.step)) && Number(p.step) > 0 ? Number(p.step) : 1,
         target: Number.isFinite(Number(p.target)) && Number(p.target) >= 0 ? Number(p.target) : 0,
-        unit: typeof p.unit === 'string' ? p.unit : ''
+        unit: typeof p.unit === 'string' ? p.unit : '',
+        startDate: sanitizeDateKey(p.startDate) || getLocalDateKey(now)
       };
+      if (cycle !== 'once') {
+        out.cycle = cycle;
+        out.periodKey = typeof p.periodKey === 'string' && p.periodKey.trim()
+          ? p.periodKey.trim()
+          : getPeriodKey(cycle, now);
+      }
+      if (p.deadline) out.deadline = p.deadline;
+      if (p.history && typeof p.history === 'object') out.history = p.history;
+      if (p.periodHistory && typeof p.periodHistory === 'object') out.periodHistory = p.periodHistory;
+      if (p.bestStreak) out.bestStreak = p.bestStreak;
+      if (Array.isArray(p.milestones) && p.milestones.length > 0) out.milestones = p.milestones;
+      if (Array.isArray(p.quickSteps) && p.quickSteps.length > 0) out.quickSteps = p.quickSteps;
+      if (Array.isArray(p.logs) && p.logs.length > 0) out.logs = p.logs;
+      if (p.remindTime) out.remindTime = p.remindTime;
+      return out;
+    }
     case 'links':
       return { items: Array.isArray(p.items) ? p.items : [] };
     default:
@@ -213,7 +233,7 @@ export function addBlock(type, initial = {}) {
       ? initial.title.trim().slice(0, 100)
       : DEFAULT_BLOCK_TITLES[type] || 'Thẻ mới',
     icon: initial.icon || DEFAULT_ICONS[type] || '◈',
-    span: initial.span || (type === 'counter' ? 'sm' : 'md'),
+    span: initial.span || 'md',
     priority: sanitizePriority(initial.priority),
     data: defaultDataFor(type, initial.data),
     updatedAt: Date.now()
@@ -324,6 +344,25 @@ export function toggleBoardCollapsed(force) {
   const next = typeof force === 'boolean' ? force : !state.boardCollapsed;
   state = { ...state, boardCollapsed: next };
   notify({ render: true, reason: 'board-toggle' });
+}
+
+export function rolloverGoalBlocks(now = new Date()) {
+  const page = getActivePage(state);
+  if (!page || !Array.isArray(page.blocks)) return 0;
+  let rolledCount = 0;
+  for (const blk of page.blocks) {
+    if (blk.type !== 'counter') continue;
+    const { data, rolledOver } = syncGoalPeriod(blk.data, now);
+    if (rolledOver) {
+      rolledCount += 1;
+      updateBlock(
+        blk.id,
+        (cur) => ({ ...cur, data }),
+        { recordUndo: false, render: false }
+      );
+    }
+  }
+  return rolledCount;
 }
 
 export function addCalendarEvent(rawEvent = {}) {

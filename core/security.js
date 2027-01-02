@@ -313,6 +313,131 @@ export function sanitizeNoteAttachments(rawList) {
   return out;
 }
 
+const ALLOWED_GOAL_CYCLES = new Set(['once', 'daily', 'weekly', 'monthly']);
+const MAX_GOAL_HISTORY_DAYS = 90;
+const MAX_GOAL_PERIOD_HISTORY = 36;
+const MAX_GOAL_MILESTONES = 10;
+const MAX_GOAL_QUICK_STEPS = 3;
+const MAX_GOAL_LOGS = 20;
+
+function isValidGoalPeriodKey(cycle, key) {
+  if (typeof key !== 'string') return false;
+  if (cycle === 'daily') return Boolean(sanitizeDateKey(key));
+  if (cycle === 'weekly') return key.startsWith('W:') && Boolean(sanitizeDateKey(key.slice(2)));
+  if (cycle === 'monthly') return /^M:\d{4}-(0[1-9]|1[0-2])$/.test(key);
+  return false;
+}
+
+function sanitizeGoalHistoryMap(rawObj, maxEntries, keyValidator) {
+  if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) return {};
+  const entries = [];
+  for (const [k, v] of Object.entries(rawObj)) {
+    if (!keyValidator(k)) continue;
+    const num = clampNum(v, -1, 0, 1e8);
+    if (num < 0 || num === 0) continue;
+    entries.push([k, Number(num.toFixed(4))]);
+  }
+  entries.sort((a, b) => a[0].localeCompare(b[0]));
+  const kept = entries.length > maxEntries ? entries.slice(entries.length - maxEntries) : entries;
+  const out = {};
+  for (const [k, v] of kept) out[k] = v;
+  return out;
+}
+
+export function sanitizeCounterData(rawData) {
+  const d = rawData && typeof rawData === 'object' ? rawData : {};
+  const out = {
+    value: clampNum(d.value, 0, -1e8, 1e8),
+    step: clampNum(d.step, 1, 0.01, 1e6),
+    target: clampNum(d.target, 0, 0, 1e8),
+    unit: clampStr(d.unit, 32, '').trim()
+  };
+
+  const cycle = typeof d.cycle === 'string' && ALLOWED_GOAL_CYCLES.has(d.cycle) ? d.cycle : 'once';
+  if (cycle !== 'once') out.cycle = cycle;
+
+  const rawPeriodKey = typeof d.periodKey === 'string' ? d.periodKey.trim() : '';
+  if (cycle !== 'once' && isValidGoalPeriodKey(cycle, rawPeriodKey)) {
+    out.periodKey = rawPeriodKey;
+  }
+
+  const deadline = sanitizeDateKey(d.deadline);
+  if (deadline) out.deadline = deadline;
+
+  const startDate = sanitizeDateKey(d.startDate);
+  if (startDate) out.startDate = startDate;
+
+  const history = sanitizeGoalHistoryMap(d.history, MAX_GOAL_HISTORY_DAYS, (k) => Boolean(sanitizeDateKey(k)));
+  if (Object.keys(history).length > 0) out.history = history;
+
+  const periodHistory = sanitizeGoalHistoryMap(
+    d.periodHistory,
+    MAX_GOAL_PERIOD_HISTORY,
+    (k) => Boolean(sanitizeDateKey(k)) || (k.startsWith('W:') && Boolean(sanitizeDateKey(k.slice(2)))) || /^M:\d{4}-(0[1-9]|1[0-2])$/.test(k)
+  );
+  if (Object.keys(periodHistory).length > 0) out.periodHistory = periodHistory;
+
+  const bestStreak = clampInt(d.bestStreak, 0, 0, 100000);
+  if (bestStreak > 0) out.bestStreak = bestStreak;
+
+  if (Array.isArray(d.milestones)) {
+    const seenMs = new Set();
+    const milestones = [];
+    for (const m of d.milestones) {
+      if (!m || typeof m !== 'object') continue;
+      const at = clampNum(m.at, 0, 0, 1e8);
+      if (at <= 0) continue;
+      let id = clampStr(m.id, 64, '').trim();
+      if (!id || seenMs.has(id)) id = uid('ms');
+      seenMs.add(id);
+      milestones.push({
+        id,
+        at: Number(at.toFixed(4)),
+        label: clampStr(m.label, 80, '').trim()
+      });
+    }
+    milestones.sort((a, b) => a.at - b.at);
+    if (milestones.length > 0) out.milestones = milestones.slice(0, MAX_GOAL_MILESTONES);
+  }
+
+  if (Array.isArray(d.quickSteps)) {
+    const uniq = new Set();
+    for (const s of d.quickSteps) {
+      const n = clampNum(s, 0, 0, 1e6);
+      if (n >= 0.01) uniq.add(Number(n.toFixed(2)));
+    }
+    const qs = Array.from(uniq).sort((a, b) => a - b).slice(0, MAX_GOAL_QUICK_STEPS);
+    if (qs.length > 0) out.quickSteps = qs;
+  }
+
+  if (Array.isArray(d.logs)) {
+    const seenLog = new Set();
+    const logs = [];
+    for (const l of d.logs) {
+      if (!l || typeof l !== 'object') continue;
+      let id = clampStr(l.id, 64, '').trim();
+      if (!id || seenLog.has(id)) id = uid('gl');
+      seenLog.add(id);
+      logs.push({
+        id,
+        at: clampNum(l.at, 0, 0, 9e15),
+        delta: Number(clampNum(l.delta, 0, -1e8, 1e8).toFixed(4)),
+        value: Number(clampNum(l.value, 0, -1e8, 1e8).toFixed(4)),
+        note: clampStr(l.note, 120, '').trim()
+      });
+    }
+    logs.sort((a, b) => b.at - a.at);
+    if (logs.length > 0) out.logs = logs.slice(0, MAX_GOAL_LOGS);
+  }
+
+  const rawRemind = typeof d.remindTime === 'string' ? d.remindTime.trim() : '';
+  if (/^([01]\d|2[0-3]):[0-5]\d$/.test(rawRemind)) {
+    out.remindTime = rawRemind;
+  }
+
+  return out;
+}
+
 function sanitizeBlockData(type, rawData) {
   const d = rawData && typeof rawData === 'object' ? rawData : {};
   switch (type) {
@@ -349,12 +474,7 @@ function sanitizeBlockData(type, rawData) {
       return { items };
     }
     case 'counter':
-      return {
-        value: clampNum(d.value, 0, -1e8, 1e8),
-        step: clampNum(d.step, 1, 0.01, 1e6),
-        target: clampNum(d.target, 0, 0, 1e8),
-        unit: clampStr(d.unit, 32, '').trim()
-      };
+      return sanitizeCounterData(d);
     case 'links': {
       const rawItems = Array.isArray(d.items) ? d.items.slice(0, 150) : [];
       const items = [];
@@ -647,6 +767,31 @@ export function mergeWorkspaceStates(localRaw, cloudRaw) {
         ...winner.data,
         items: mergeArrayItemsById(winner.data?.items, loser.data?.items)
       };
+    } else if (winner.type === 'counter' && loser.type === 'counter') {
+      const mergedHistory = { ...(loser.data?.history || {}) };
+      for (const [k, v] of Object.entries(winner.data?.history || {})) {
+        mergedHistory[k] = Math.max(Number(mergedHistory[k]) || 0, Number(v) || 0);
+      }
+      const mergedPeriodHistory = { ...(loser.data?.periodHistory || {}) };
+      for (const [k, v] of Object.entries(winner.data?.periodHistory || {})) {
+        mergedPeriodHistory[k] = Math.max(Number(mergedPeriodHistory[k]) || 0, Number(v) || 0);
+      }
+      const logMap = new Map();
+      for (const l of [...(winner.data?.logs || []), ...(loser.data?.logs || [])]) {
+        if (!l || typeof l !== 'object') continue;
+        if (l.id && !logMap.has(l.id)) logMap.set(l.id, { ...l });
+      }
+      const mergedLogs = Array.from(logMap.values())
+        .sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0))
+        .slice(0, MAX_GOAL_LOGS);
+      const mergedBestStreak = Math.max(Number(winner.data?.bestStreak) || 0, Number(loser.data?.bestStreak) || 0);
+      mergedData = sanitizeCounterData({
+        ...winner.data,
+        history: mergedHistory,
+        periodHistory: mergedPeriodHistory,
+        bestStreak: mergedBestStreak,
+        logs: mergedLogs
+      });
     }
     blockMap.set(blk.id, { side: 'merged', blk: { ...winner, data: mergedData } });
   }
